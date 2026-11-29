@@ -11,9 +11,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: PhotoTycoon
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -23,14 +20,21 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
-      - run: python3 generate_assets.py
+      - name: Extract exact source
+        run: |
+          base64 -d PhotoTycoon/source.zip.b64 > PhotoTycoon-source.zip
+          echo '31d52498a50dc0b509f526f76d3caa3a2150de82c61764d0907fee0806971b2d  PhotoTycoon-source.zip' | sha256sum -c -
+          mkdir staging
+          unzip -q PhotoTycoon-source.zip -d staging
       - run: bash tests/run.sh
+        working-directory: staging/PhotoTycoon
       - run: gradle --no-daemon build
-      - run: zip -r ../PhotoTycoon-source.zip . -x 'build/*' '.gradle/*'
+        working-directory: staging/PhotoTycoon
       - uses: actions/upload-artifact@v4
         with:
           name: PhotoTycoon-Fabric-1.20.1
+          if-no-files-found: error
           path: |
-            PhotoTycoon/build/libs/*.jar
-            !PhotoTycoon/build/libs/*-sources.jar
+            staging/PhotoTycoon/build/libs/*.jar
+            !staging/PhotoTycoon/build/libs/*-sources.jar
             PhotoTycoon-source.zip
