@@ -1,7 +1,7 @@
 name: Photo Tycoon Fabric 1.20.1
 on:
   push:
-    branches: [phototycoon-camera-darkroom-020]
+    branches: [phototycoon-dev-leasing-030]
     paths: ['PhotoTycoon/**']
   pull_request:
     branches: [main]
@@ -23,7 +23,7 @@ jobs:
       - name: Extract exact source
         run: |
           base64 -d PhotoTycoon/source.zip.b64 > PhotoTycoon-source.zip
-          echo '51181da35e72d6d384d01c7cf9292a37413afca119c6f9265c79748851e1735e  PhotoTycoon-source.zip' | sha256sum -c -
+          echo 'f8997bebfc79b186620015324d01dba646508bac4d5b94af7edaa531d297dce6  PhotoTycoon-source.zip' | sha256sum -c -
           mkdir staging
           unzip -q PhotoTycoon-source.zip -d staging
       - run: bash tests/run.sh
@@ -32,7 +32,7 @@ jobs:
         working-directory: staging/PhotoTycoon
       - uses: actions/upload-artifact@v4
         with:
-          name: PhotoTycoon-0.2.0-Camera-Darkroom
+          name: PhotoTycoon-0.3.0-Dev-Leasing
           if-no-files-found: error
           path: |
             staging/PhotoTycoon/build/libs/*.jar
