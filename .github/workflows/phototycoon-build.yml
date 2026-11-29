@@ -1,0 +1,40 @@
+name: Photo Tycoon Fabric 1.20.1
+on:
+  push:
+    branches: [phototycoon-camera-darkroom-020]
+    paths: ['PhotoTycoon/**']
+  pull_request:
+    branches: [main]
+    paths: ['PhotoTycoon/**']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Extract exact source
+        run: |
+          base64 -d PhotoTycoon/source.zip.b64 > PhotoTycoon-source.zip
+          echo '51181da35e72d6d384d01c7cf9292a37413afca119c6f9265c79748851e1735e  PhotoTycoon-source.zip' | sha256sum -c -
+          mkdir staging
+          unzip -q PhotoTycoon-source.zip -d staging
+      - run: bash tests/run.sh
+        working-directory: staging/PhotoTycoon
+      - run: gradle --no-daemon build
+        working-directory: staging/PhotoTycoon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoTycoon-0.2.0-Camera-Darkroom
+          if-no-files-found: error
+          path: |
+            staging/PhotoTycoon/build/libs/*.jar
+            !staging/PhotoTycoon/build/libs/*-sources.jar
+            PhotoTycoon-source.zip
