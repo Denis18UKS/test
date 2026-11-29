@@ -23,7 +23,7 @@ jobs:
       - name: Extract exact source
         run: |
           base64 -d PhotoTycoon/source.zip.b64 > PhotoTycoon-source.zip
-          echo 'b9db36eaf38d833625b50b0e88d5af51842a29d75704604ca118f46013023b31  PhotoTycoon-source.zip' | sha256sum -c -
+          echo '88f1e2c3b1fe2276a39602765d2ba433c259c85dcc60a09830f071c78d36dd01  PhotoTycoon-source.zip' | sha256sum -c -
           mkdir staging
           unzip -q PhotoTycoon-source.zip -d staging
       - run: bash tests/run.sh
