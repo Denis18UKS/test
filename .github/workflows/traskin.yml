@@ -1,0 +1,36 @@
+name: TRASkin build
+on:
+  push:
+    branches: [traskin-1.0.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {loader: fabric, java: '17', gradle: '8.8'}
+          - {loader: neoforge, java: '21', gradle: '8.10.2'}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ matrix.gradle }}
+      - run: gradle --no-daemon -p ${{ matrix.loader }} build
+      - run: |
+          mkdir -p output
+          find ${{ matrix.loader }}/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} output/ \;
+          cd ${{ matrix.loader }}
+          zip -qr ../output/TRASkin-${{ matrix.loader }}-Sources.zip src build.gradle settings.gradle ../common ../README.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TRASkin-${{ matrix.loader }}
+          path: output/
+          if-no-files-found: error
