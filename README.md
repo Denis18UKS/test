@@ -5,6 +5,6 @@ Place 64x64 PNG skin files in server working directory traskins/. Names ending _
 - /traskin <targets> (filename matching each player)
 - /traskin reset <targets>, /traskin list, /traskin reload
 World-specific assignments persist in traskin.properties; missing or invalid files are skipped on restart. The client never reads arbitrary server paths. No vanilla particles are used.
-The GPU shader blends old/new skins in an animated UV-space body-height wave and adds procedural cyan/gold emissive arcs. First person uses the same shader. This version does not implement a separate scene bloom framebuffer or external volumetric lightning; visual/runtime testing is still required. Shader packs can interfere.
+The GPU shader blends old/new skins in an animated UV-space body-height wave and adds procedural cyan/gold emissive arcs. First person uses the same shader. A separate depth-tested 3D lightning ribbon pass with layered glow surrounds the moving wave. This version does not implement a full-scene bloom framebuffer; visual/runtime testing is still required. Shader packs can interfere.
 Edit config/traskin.json on server then /traskin reload. Duration milliseconds (500–5000), glow, electric, gold (0–1), direction up/down/center.
 CI builds independently on branch push. Sources are packaged with resources.

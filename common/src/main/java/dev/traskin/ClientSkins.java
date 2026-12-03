@@ -30,6 +30,7 @@ public final class ClientSkins {
   var res=mc.getResourceManager().getResource(vanilla);
   if(res.isPresent()){try(var in=res.get().open()){return NativeImage.read(in);}}
   var tex=mc.getTextureManager().getTexture(vanilla);tex.bind();
+  if(org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,0,org.lwjgl.opengl.GL11.GL_TEXTURE_WIDTH)!=64||org.lwjgl.opengl.GL11.glGetTexLevelParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,0,org.lwjgl.opengl.GL11.GL_TEXTURE_HEIGHT)!=64)throw new IllegalArgumentException("Unexpected original texture dimensions");
   NativeImage image=new NativeImage(64,64,false);
   try{image.downloadTexture(0,false);return image;}catch(Exception e){image.close();throw e;}
  }
@@ -61,7 +62,7 @@ public final class ClientSkins {
  public static RenderType active(AbstractClientPlayer p){
   Entry e=skins.get(p.getUUID());if(e==null||SkinRenderType.shader==null||e.failed)return null;
   float t=e.progress();if(t>=1)return null;
-  initialize(e,Platform.original(p));if(e.atlas==null)return null;
+  initialize(e,ClientPlatform.original(p));if(e.atlas==null)return null;
   int q=Math.round(t*65535);if(q!=e.last){
    NativeImage im=e.atlas.getPixels();
    im.setPixelRGBA(0,128,0xff000000|((q>>8)<<8)|(q&255));
@@ -70,6 +71,10 @@ public final class ClientSkins {
    e.atlas.upload();e.last=q;
   }
   return e.type;
+ }
+ public static void arcs(AbstractClientPlayer p,com.mojang.blaze3d.vertex.PoseStack pose,net.minecraft.client.renderer.MultiBufferSource buffers){
+  Entry e=skins.get(p.getUUID());if(e==null||e.progress()>=1||e.packet.electric()==0||p.isInvisible()||p.isSpectator())return;
+  EnergyArcs.draw(pose,buffers,e.packet,e.progress(),p.getBbHeight());
  }
  public static void tick(){
   var it=skins.entrySet().iterator();

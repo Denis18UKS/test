@@ -4,7 +4,6 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.*;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.client.player.AbstractClientPlayer;
 public final class Platform implements ModInitializer {
  public static final ResourceLocation ID=new ResourceLocation("traskin","skin");
  public void onInitialize(){
@@ -13,5 +12,4 @@ public final class Platform implements ModInitializer {
   ServerLifecycleEvents.SERVER_STARTED.register(SkinServer::start);
   ServerPlayConnectionEvents.JOIN.register((handler,sender,server)->SkinServer.join(handler.player));
  }
- public static ResourceLocation original(AbstractClientPlayer p){return p.getSkinTextureLocation();}
 }

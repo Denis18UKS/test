@@ -21,7 +21,8 @@ out vec4 overlayColor;
 out vec2 texCoord;
 void main(){
  gl_Position=ProjMat*ModelViewMat*vec4(Position,1.0);
- vertexDistance=fog_distance(ModelViewMat,Position,FogShape);
+ vec3 v=(ModelViewMat*vec4(Position,1.0)).xyz;
+ vertexDistance=FogShape==0?length(v):max(length(v.xz),abs(v.y));
  vertexColor=minecraft_mix_light(Light0_Direction,Light1_Direction,Normal,Color);
  lightColor=texelFetch(Sampler2,UV2/16,0);
  overlayColor=texelFetch(Sampler1,UV1,0);

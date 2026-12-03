@@ -8,7 +8,6 @@ import net.neoforged.neoforge.event.entity.player.PlayerEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.resources.ResourceLocation;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.api.distmarker.Dist;
@@ -22,5 +21,4 @@ public final class Platform {
   bus.addListener((RegisterPayloadHandlersEvent e)->e.registrar("1").playToClient(Payload.TYPE,Payload.CODEC,(p,ctx)->ctx.enqueueWork(()->NeoClient.receive(p.data()))));
   if(FMLEnvironment.dist==Dist.CLIENT)NeoClient.init(bus);
  }
- public static ResourceLocation original(AbstractClientPlayer p){return p.getSkin().texture();}
 }

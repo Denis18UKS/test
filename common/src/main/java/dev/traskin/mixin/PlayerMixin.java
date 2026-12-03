@@ -11,6 +11,8 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 @Mixin(PlayerRenderer.class)
 abstract class PlayerMixin {
+ @Inject(method="render(Lnet/minecraft/client/player/AbstractClientPlayer;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",at=@At("TAIL"))
+ private void traskin$arcs(AbstractClientPlayer p,float yaw,float tick,PoseStack pose,MultiBufferSource source,int light,CallbackInfo ci){ClientSkins.arcs(p,pose,source);}
  @Unique private AbstractClientPlayer traskin$hand;
  @Inject(method="getTextureLocation(Lnet/minecraft/client/player/AbstractClientPlayer;)Lnet/minecraft/resources/ResourceLocation;",at=@At("RETURN"),cancellable=true)
  private void traskin$texture(AbstractClientPlayer p,CallbackInfoReturnable<ResourceLocation> ci){ci.setReturnValue(ClientSkins.texture(p,ci.getReturnValue()));}
