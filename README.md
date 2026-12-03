@@ -1,10 +1,10 @@
 # TRASkin 1.0.0 — experimental
 Fabric 1.20.1 (Java 17, Fabric API) / NeoForge 1.21.1 (Java 21). Install matching JAR on every client and server. No Iris or OptiFine required; shader-pack compatibility is not verified.
-Place 64x64 PNG skin files in server working directory traskins/. Names ending _slim select Alex, _wide select Steve; otherwise retain current model. Commands require permission level 2:
+Place 64x64 PNG skin files in server working directory traskins/. Names ending _slim select Alex, _wide select Steve; otherwise retain the account's original model. Commands require permission level 2:
 - /traskin <targets> <skin> (without .png, TAB supported)
 - /traskin <targets> (filename matching each player)
 - /traskin reset <targets>, /traskin list, /traskin reload
 World-specific assignments persist in traskin.properties; missing or invalid files are skipped on restart. The client never reads arbitrary server paths. No vanilla particles are used.
 The GPU shader blends old/new skins in an animated UV-space body-height wave and adds procedural cyan/gold emissive arcs. First person uses the same shader. A separate depth-tested 3D lightning ribbon pass with layered glow surrounds the moving wave. This version does not implement a full-scene bloom framebuffer; visual/runtime testing is still required. Shader packs can interfere.
-Edit config/traskin.json on server then /traskin reload. Duration milliseconds (500–5000), glow, electric, gold (0–1), direction up/down/center.
+Edit config/traskin.json on server then /traskin reload. Duration milliseconds (500–5000), glow, electric, gold (0–1), direction up/down/center, soundEnabled true/false. Sound uses the built-in beacon activation sound.
 CI builds independently on branch push. Sources are packaged with resources.

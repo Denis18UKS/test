@@ -25,7 +25,7 @@ public final class SkinServer {
  private static final Map<String,byte[]> library=new TreeMap<>();
  private static BiConsumer<ServerPlayer,SkinPacket> sender;
  private static Config cfg=new Config();
- public static class Config { public int duration=1500; public float glow=.8f,electric=.85f,gold=.6f; public String direction="up"; }
+ public static class Config { public int duration=1500; public float glow=.8f,electric=.85f,gold=.6f; public String direction="up"; public boolean soundEnabled=true; }
  public static void transport(BiConsumer<ServerPlayer,SkinPacket> s){ sender=s; }
  private static int channel(float f){return Math.round(Math.max(0,Math.min(1,Float.isFinite(f)?f:0))*255);}
  private static int duration(){return Math.max(500,Math.min(5000,cfg.duration));}
@@ -82,6 +82,7 @@ public final class SkinServer {
    cooldown.put(id,now+duration());
    SkinPacket data=packet(id,n,duration());
    for(ServerPlayer viewer:src.getServer().getPlayerList().getPlayers())sender.accept(viewer,data);
+   if(cfg.soundEnabled)p.level().playSound(null,p.getX(),p.getY(),p.getZ(),net.minecraft.sounds.SoundEvents.BEACON_ACTIVATE,net.minecraft.sounds.SoundSource.PLAYERS,.42f,1.35f);
    changed++;
   }
   save(src.getServer()); final int count=changed;src.sendSuccess(()->Component.literal("TRASkin: "+count+" player(s)"),true);return changed;

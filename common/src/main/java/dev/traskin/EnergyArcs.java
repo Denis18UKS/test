@@ -48,8 +48,10 @@ final class EnergyArcs {
   quad(b,m,a,c,side,r,g,blue,alpha);quad(b,m,a,c,up,r,g,blue,alpha);
  }
  private static void quad(VertexConsumer b,Matrix4f m,Vector3f a,Vector3f c,Vector3f side,int r,int g,int blue,int alpha){
-  vertex(b,m,new Vector3f(a).add(side),r,g,blue,alpha);vertex(b,m,new Vector3f(a).sub(side),r,g,blue,alpha);
-  vertex(b,m,new Vector3f(c).sub(side),r,g,blue,alpha);vertex(b,m,new Vector3f(c).add(side),r,g,blue,alpha);
+  vertex(b,m,new Vector3f(a).add(side),r,g,blue,0);vertex(b,m,a,r,g,blue,alpha);
+  vertex(b,m,c,r,g,blue,alpha);vertex(b,m,new Vector3f(c).add(side),r,g,blue,0);
+  vertex(b,m,a,r,g,blue,alpha);vertex(b,m,new Vector3f(a).sub(side),r,g,blue,0);
+  vertex(b,m,new Vector3f(c).sub(side),r,g,blue,0);vertex(b,m,c,r,g,blue,alpha);
  }
  private static void vertex(VertexConsumer b,Matrix4f m,Vector3f p,int r,int g,int blue,int a){ClientPlatform.vertex(b,m,p.x,p.y,p.z,r,g,blue,a);}
 }
