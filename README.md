@@ -1,4 +1,4 @@
-# TRASkin 1.0.1 — experimental
+# TRASkin 1.0.2 — experimental
 Fabric 1.20.1 (Java 17, Fabric API) / NeoForge 1.21.1 (Java 21). Install matching JAR on every client and server. No Iris or OptiFine required; shader-pack compatibility is not verified.
 Place 64x64 PNG skin files in server working directory traskins/. Names ending _slim select Alex, _wide select Steve; otherwise retain the account's original model. Commands require permission level 2:
 - /traskin <targets> <skin> (without .png, TAB supported)
@@ -11,3 +11,6 @@ CI builds independently on branch push. Sources are packaged with resources.
 
 ## 1.0.1
 Player-local height plane from root pose inverse, explicit depth state, exact atlas texel fetch, premultiplied cutout interpolation, separate first-person render plane, per-pass buffer flush and previous custom skin preservation. Requires in-game visual regression testing.
+
+## 1.0.2
+First-person base arm and sleeve now use the same persistent custom texture as third-person rendering, even outside the active shader pass. Commands support `/traskin <skin> [player|selector]` and the legacy `/traskin <player|selector> <skin>`. `/traskin <skin>` and `/traskin reset` target the executing player. Explicit selectors resolve ambiguous names; skin-first has priority if both interpretations are valid. Console requires a target. TAB suggestions include skin names and native player/selector suggestions. In-game verification is still required.

@@ -58,8 +58,20 @@ public final class ClientSkins {
  public static ResourceLocation texture(AbstractClientPlayer p,ResourceLocation vanilla){
   Entry e=skins.get(p.getUUID());if(e==null)return vanilla;
   initialize(e,vanilla);
-  if(e.progress()>=1)return e.finalId==null?vanilla:e.finalId;
+  float t=(e.handPass||e.bodyPass)?e.frameProgress:e.progress();
+  if(t>=1)return e.finalId==null?vanilla:e.finalId;
   return e.previousId==null?vanilla:e.previousId;
+ }
+ /** Both the main player renderer and hand renderer resolve the same visible skin.
+  * Keep vanilla render layers intact whenever there is no replacement.
+  */
+ public static RenderType handRenderType(AbstractClientPlayer player,RenderType vanilla,boolean sleeve){
+  RenderType wave=active(player);
+  if(wave!=null)return wave;
+  ResourceLocation original=ClientPlatform.original(player);
+  ResourceLocation displayed=texture(player,original);
+  if(displayed.equals(original))return vanilla;
+  return sleeve?RenderType.entityTranslucent(displayed):RenderType.entitySolid(displayed);
  }
  public static RenderType active(AbstractClientPlayer p){
   Entry e=skins.get(p.getUUID());if(e==null||SkinRenderType.shader==null||e.failed)return null;

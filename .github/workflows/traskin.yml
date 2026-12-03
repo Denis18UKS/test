@@ -27,7 +27,7 @@ jobs:
       - run: |
           mkdir -p output
           find ${{ matrix.loader }}/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} output/ \;
-          zip -qr output/TRASkin-${{ matrix.loader }}-Sources.zip ${{ matrix.loader }}/src ${{ matrix.loader }}/build.gradle ${{ matrix.loader }}/settings.gradle common README.md .github/workflows/traskin.yml
+          zip -qr output/TRASkin-${{ matrix.loader }}-1.0.2-Sources.zip ${{ matrix.loader }}/src ${{ matrix.loader }}/build.gradle ${{ matrix.loader }}/settings.gradle common README.md .github/workflows/traskin.yml
       - uses: actions/upload-artifact@v4
         with:
           name: TRASkin-${{ matrix.loader }}
