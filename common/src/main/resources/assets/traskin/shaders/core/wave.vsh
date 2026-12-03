@@ -12,6 +12,7 @@ uniform sampler2D Sampler2;
 uniform mat4 ModelViewMat;
 uniform mat4 ProjMat;
 uniform int FogShape;
+uniform vec4 WavePlane;
 uniform vec3 Light0_Direction;
 uniform vec3 Light1_Direction;
 out float vertexDistance;
@@ -19,6 +20,7 @@ out vec4 vertexColor;
 out vec4 lightColor;
 out vec4 overlayColor;
 out vec2 texCoord;
+out float localHeight;
 void main(){
  gl_Position=ProjMat*ModelViewMat*vec4(Position,1.0);
  vec3 v=(ModelViewMat*vec4(Position,1.0)).xyz;
@@ -27,4 +29,5 @@ void main(){
  lightColor=texelFetch(Sampler2,UV2/16,0);
  overlayColor=texelFetch(Sampler1,UV1,0);
  texCoord=UV0;
+ localHeight=dot(WavePlane,vec4(Position,1.0));
 }

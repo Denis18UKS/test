@@ -10,20 +10,21 @@ public final class ClientSkins {
  private static final Map<UUID,Entry> skins=new HashMap<>();
  private static final class Entry {
   SkinPacket packet; byte[] from; long start=System.nanoTime(); DynamicTexture atlas;
-  ResourceLocation atlasId, finalId; RenderType type; boolean failed; int last=-1;
+  ResourceLocation atlasId, finalId, previousId; RenderType type, handType; boolean failed; int last=-1; String previousModel="keep"; final float[] plane={0,1,0,0}, handPlane={0,-.5f,0,.75f}; float frameProgress; boolean handPass; boolean bodyPass;
   Entry(SkinPacket p,byte[] old){packet=p;from=old;}
   float progress(){return packet.duration()<=0?1:Math.min(1,(System.nanoTime()-start)/1000000f/packet.duration());}
-  void dispose(){var manager=Minecraft.getInstance().getTextureManager();if(atlasId!=null)manager.release(atlasId);if(finalId!=null)manager.release(finalId);}
+  void dispose(){var manager=Minecraft.getInstance().getTextureManager();if(atlasId!=null)manager.release(atlasId);if(finalId!=null)manager.release(finalId);if(previousId!=null)manager.release(previousId);}
  }
  public static void receive(SkinPacket p){
   if(p.duration()<0||p.duration()>5000||p.png().length>65536)return;
   Entry old=skins.remove(p.player());byte[] previous=old==null?new byte[0]:old.packet.png();
-  if(old!=null)old.dispose();
+  Entry next=new Entry(p,previous);
+  if(old!=null){next.previousModel=old.packet.png().length==0?"keep":old.packet.model();old.dispose();}
   if(p.png().length==0&&p.duration()==0)return;
-  skins.put(p.player(),new Entry(p,previous));
+  skins.put(p.player(),next);
  }
  public static void clear(){skins.values().forEach(Entry::dispose);skins.clear();}
- public static String model(UUID id){Entry e=skins.get(id);return e==null||e.progress()<1||e.packet.png().length==0?"keep":e.packet.model();}
+ public static String model(UUID id){Entry e=skins.get(id);return e==null?"keep":e.progress()<1?e.previousModel:e.packet.png().length==0?"keep":e.packet.model();}
  private static NativeImage read(byte[] png,ResourceLocation vanilla)throws Exception{
   if(png.length>0)return NativeImage.read(png);
   var mc=Minecraft.getInstance();
@@ -43,12 +44,13 @@ public final class ClientSkins {
     NativeImage image=NativeImage.read(e.packet.png());if(!valid(image)){image.close();throw new IllegalArgumentException("Invalid skin size");}
     e.finalId=tm.register("traskin_final",new DynamicTexture(image));
    }
+   if(e.from.length>0&&e.previousId==null&&e.progress()<1){NativeImage image=NativeImage.read(e.from);if(!valid(image)){image.close();throw new IllegalArgumentException("Previous skin size");}e.previousId=tm.register("traskin_previous",new DynamicTexture(image));}
    if(e.atlas==null&&e.progress()<1){
     try(NativeImage a=read(e.from,vanilla);NativeImage b=read(e.packet.png(),vanilla)){
      if(!valid(a)||!valid(b))throw new IllegalArgumentException("Skin size");
      NativeImage image=new NativeImage(64,256,true);
      for(int y=0;y<64;y++)for(int x=0;x<64;x++){image.setPixelRGBA(x,y,a.getPixelRGBA(x,y));image.setPixelRGBA(x,y+64,b.getPixelRGBA(x,y));}
-     e.atlas=new DynamicTexture(image);e.atlasId=tm.register("traskin_atlas",e.atlas);e.type=SkinRenderType.make(e.atlasId);
+     e.atlas=new DynamicTexture(image);e.atlasId=tm.register("traskin_atlas",e.atlas);e.type=SkinRenderType.make(e.atlasId,e.plane);e.handType=SkinRenderType.make(e.atlasId,e.handPlane);
     }
    }
   }catch(Exception ex){e.failed=true;System.err.println("[TRASkin] texture: "+ex);}
@@ -57,11 +59,11 @@ public final class ClientSkins {
   Entry e=skins.get(p.getUUID());if(e==null)return vanilla;
   initialize(e,vanilla);
   if(e.progress()>=1)return e.finalId==null?vanilla:e.finalId;
-  return vanilla;
+  return e.previousId==null?vanilla:e.previousId;
  }
  public static RenderType active(AbstractClientPlayer p){
   Entry e=skins.get(p.getUUID());if(e==null||SkinRenderType.shader==null||e.failed)return null;
-  float t=e.progress();if(t>=1)return null;
+  float t=(e.handPass||e.bodyPass)?e.frameProgress:e.progress();if(t>=1||(!e.handPass&&!e.bodyPass))return null;
   initialize(e,ClientPlatform.original(p));if(e.atlas==null)return null;
   int q=Math.round(t*65535);if(q!=e.last){
    NativeImage im=e.atlas.getPixels();
@@ -70,14 +72,33 @@ public final class ClientSkins {
    im.setPixelRGBA(2,128,0xff000000|e.packet.direction());
    e.atlas.upload();e.last=q;
   }
-  return e.type;
+  return e.handPass?e.handType:e.type;
+ }
+ /** Positions in NEW_ENTITY have already been multiplied by the CPU pose stack.
+  * Invert its root to obtain a player-local height plane, not a UV-derived guess.
+  */
+ public static void begin(AbstractClientPlayer p,com.mojang.blaze3d.vertex.PoseStack pose,boolean hand){
+  Entry e=skins.get(p.getUUID());if(e==null)return;
+  e.frameProgress=e.progress();e.handPass=hand;e.bodyPass=!hand;
+  org.joml.Matrix4f inverse=new org.joml.Matrix4f(pose.last().pose()).invert();
+  float[] target=hand?e.handPlane:e.plane;
+  float factor=hand?-.5f:1f/Math.max(.5f,p.getBbHeight());
+  target[0]=inverse.m01()*factor;target[1]=inverse.m11()*factor;target[2]=inverse.m21()*factor;
+  target[3]=inverse.m31()*factor+(hand?.75f:0f);
+ }
+ public static void finish(AbstractClientPlayer p,net.minecraft.client.renderer.MultiBufferSource buffers,boolean hand){
+  Entry e=skins.get(p.getUUID());if(e==null)return;
+  RenderType type=hand?e.handType:e.type;
+  // Flush this draw before reusing the atlas or plane for a different camera/pose.
+  if(type!=null&&buffers instanceof net.minecraft.client.renderer.MultiBufferSource.BufferSource source)source.endBatch(type);
+  if(hand)e.handPass=false;else e.bodyPass=false;
  }
  public static void arcs(AbstractClientPlayer p,com.mojang.blaze3d.vertex.PoseStack pose,net.minecraft.client.renderer.MultiBufferSource buffers){
   Entry e=skins.get(p.getUUID());if(e==null||e.progress()>=1||e.packet.electric()==0||p.isInvisible()||p.isSpectator())return;
-  EnergyArcs.draw(pose,buffers,e.packet,e.progress(),p.getBbHeight());
+  EnergyArcs.draw(pose,buffers,e.packet,e.bodyPass?e.frameProgress:e.progress(),p.getBbHeight());
  }
  public static void tick(){
   var it=skins.entrySet().iterator();
-  while(it.hasNext()){Entry e=it.next().getValue();if(e.progress()>=1&&e.atlasId!=null){Minecraft.getInstance().getTextureManager().release(e.atlasId);e.atlasId=null;e.atlas=null;e.type=null;}if(e.progress()>=1&&e.packet.png().length==0){e.dispose();it.remove();}}
+  while(it.hasNext()){Entry e=it.next().getValue();if(e.progress()>=1&&e.atlasId!=null){Minecraft.getInstance().getTextureManager().release(e.atlasId);e.atlasId=null;e.atlas=null;e.type=null;e.handType=null;}if(e.progress()>=1&&e.previousId!=null){Minecraft.getInstance().getTextureManager().release(e.previousId);e.previousId=null;}if(e.progress()>=1&&e.packet.png().length==0){e.dispose();it.remove();}}
  }
 }

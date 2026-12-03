@@ -11,13 +11,13 @@ final class EnergyArcs {
  static void draw(PoseStack pose,MultiBufferSource buffers,SkinPacket p,float t,float height){
   float fade=Math.min(1,Math.min(t/.08f,(1-t)/.10f));
   if(fade<=0)return;
-  float wave=-.12f+1.24f*t; if(p.direction()==1)wave=1-wave;
+  float wave=-.16f+1.32f*t; if(p.direction()==1)wave=1-wave;
   var b=buffers.getBuffer(RenderType.lightning()); Matrix4f m=pose.last().pose();
   long tick=(long)(t*p.duration()/48);
   Random random=new Random(p.player().getLeastSignificantBits()^tick*0x9E3779B97F4A7C15L);
   int n=p.direction()==2?6:5;
   for(int arc=0;arc<n;arc++){
-   float center=p.direction()==2?.5f+(arc%2==0?1:-1)*t*.55f:wave;
+   float center=p.direction()==2?.5f+(arc%2==0?1:-1)*Math.max(0,wave)*.5f:wave;
    float originY=center*height+(random.nextFloat()-.5f)*.24f;
    double phase=random.nextDouble()*Math.PI*2+t*9;
    boolean gold=random.nextInt(256)<p.gold();

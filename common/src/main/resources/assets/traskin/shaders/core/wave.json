@@ -1,9 +1,4 @@
 {
-  "blend": {
-    "func": "add",
-    "srcrgb": "srcalpha",
-    "dstrgb": "1-srcalpha"
-  },
   "vertex": "traskin:wave",
   "fragment": "traskin:wave",
   "attributes": [
@@ -135,6 +130,17 @@
       "type": "int",
       "count": 1,
       "values": [
+        0
+      ]
+    },
+    {
+      "name": "WavePlane",
+      "type": "float",
+      "count": 4,
+      "values": [
+        0,
+        1,
+        0,
         0
       ]
     }
