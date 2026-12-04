@@ -1,4 +1,4 @@
-# TRASkin 1.0.5 — experimental
+# TRASkin 1.0.6 — experimental
 Fabric 1.20.1 (Java 17, Fabric API) / NeoForge 1.21.1 (Java 21). Install matching JAR on every client and server. No Iris or OptiFine required; shader-pack compatibility is not verified.
 Place 64x64 PNG skin files in server working directory traskins/. Names ending _slim select Alex, _wide select Steve; otherwise retain the account's original model. Commands require permission level 2:
 - /traskin <skin> [player|selector] (without .png, TAB supported; omitted target means self)
@@ -23,3 +23,6 @@ Optional client effects extension API. Base behavior and wire protocol remain un
 
 ## 1.0.5
 Client extension style range expanded to 0–25. No changes to packets, commands, skin storage or server behavior. Effects 1.1.0 needs this client version.
+
+## 1.0.6
+Client extension range 0–41 for Effects 1.2.0. Network protocol, server commands and storage unchanged.

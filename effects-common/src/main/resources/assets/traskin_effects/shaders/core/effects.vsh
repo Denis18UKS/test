@@ -29,12 +29,18 @@ void main(){
  float t=(round(m.r*255.)+256.*round(m.g*255.))/65535.;
  float strength=texelFetch(Sampler0,ivec2(1,128),0).g;
  float local=dot(WavePlane,vec4(Position,1.));
- if(style==8){
+ if(style==8||style==38||style==41){
   float row=floor(local*22.),tick=floor(t*29.);
   float rnd=fract(sin(row*127.1+tick*311.7)*43758.5453);
   float fade=smoothstep(0.,.07,t)*(1.-smoothstep(.93,1.,t));
   float scale=clamp(1./max(length(WavePlane.xyz),.001),.2,100.);
-  pos.x+=(rnd-.5)*step(.70,rnd)*.10*scale*fade*strength;
+  pos.x+=(rnd-.5)*step(.70,rnd)*(style==41?.14:style==38?.045:.10)*scale*fade*strength;
+ }
+ if(style==29||style==33||style==39||style==40){
+  float env=smoothstep(.04,.25,t)*(1.-smoothstep(.75,.98,t));
+  float scale=clamp(1./max(length(WavePlane.xyz),.001),.2,100.);
+  float wave=sin(local*24.-t*17.);
+  pos.x+=wave*(style==29?.04:style==39?.018:.012)*scale*env*strength;
  }
  gl_Position=ProjMat*ModelViewMat*vec4(pos,1.0);
  vec3 v=(ModelViewMat*vec4(Position,1.0)).xyz;

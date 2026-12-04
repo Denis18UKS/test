@@ -13,6 +13,7 @@ final class Geometry {
   float y=dir==1?1-phase:phase;
   VertexConsumer b=buffers.getBuffer(RenderType.lightning());Matrix4f m=pose.last().pose();
   Random r=new Random(id.getLeastSignificantBits()^((p[0]==0||p[0]==4)?(long)(t*60):17));
+  if(p[0]>=26){cinematic(b,m,p,t,height,dir,fade,r);return;}
   if(p[0]>=8){expanded(b,m,p,t,height,dir,y,fade,r);return;}
   int style=p[0],n=style==1?24:style==4?18:style==2?16:style==7?4:6;
   for(int j=0;j<n;j++){
@@ -117,6 +118,77 @@ final class Geometry {
     if(s==21&&i%5==0)line(b,m,v,polar(theta-.2,rad,yy+.12f),.004f,p[2],alpha,glow);
     prev=v;
    }
+  }
+ }
+ private static float smooth(float a,float z,float x){float q=Math.max(0,Math.min(1,(x-a)/(z-a)));return q*q*(3-2*q);}
+ private static float mix(float a,float b,float q){return a+(b-a)*q;}
+ private static void arcPath(VertexConsumer b,Matrix4f m,float rad,float yy,double angle,float sweep,float rise,float ripple,int col,int alpha,int glow,int count,float width){
+  Vector3f prev=null;
+  for(int i=0;i<=count;i++){float q=i/(float)count;double theta=angle+q*sweep;float rr=rad+ripple*(float)Math.sin(q*15+angle);Vector3f v=polar(theta,rr,yy+rise*(q-.5f)+ripple*(float)Math.cos(q*10+angle));if(prev!=null)line(b,m,prev,v,width,col,(int)(alpha*Math.sin(Math.PI*(q+.03)/1.06)),glow);prev=v;}
+ }
+ private static void shard(VertexConsumer b,Matrix4f m,Vector3f v,double a,float w,float h,int col,int alpha,int glow){
+  Vector3f u=polar(a,w,0),z=new Vector3f(0,h,0);Vector3f p=new Vector3f(v).add(z),q=new Vector3f(v).add(u),r=new Vector3f(v).sub(z),s=new Vector3f(v).sub(u);
+  quad(b,m,p,q,r,s,col,alpha/3);line(b,m,p,q,.004f,col,alpha,glow);line(b,m,q,r,.004f,col,alpha,glow);line(b,m,r,s,.004f,col,alpha,glow);line(b,m,s,p,.004f,col,alpha,glow);
+ }
+ private static void digit(VertexConsumer b,Matrix4f m,Vector3f v,double a,float size,boolean one,int col,int alpha,int glow){
+  Vector3f u=polar(a,size,0),up=new Vector3f(0,size*1.6f,0);Vector3f tl=new Vector3f(v).sub(u).add(up),tr=new Vector3f(v).add(u).add(up),br=new Vector3f(v).add(u).sub(up),bl=new Vector3f(v).sub(u).sub(up);
+  if(one){line(b,m,new Vector3f(v).add(up),new Vector3f(v).sub(up),.003f,col,alpha,glow);line(b,m,bl,br,.003f,col,alpha,glow);line(b,m,new Vector3f(v).add(up),new Vector3f(tl).sub(new Vector3f(0,size*.6f,0)),.003f,col,alpha,glow);}
+  else{line(b,m,tl,tr,.003f,col,alpha,glow);line(b,m,tr,br,.003f,col,alpha,glow);line(b,m,br,bl,.003f,col,alpha,glow);line(b,m,bl,tl,.003f,col,alpha,glow);}
+ }
+ private static void cinematic(VertexConsumer b,Matrix4f m,int[] p,float t,float height,int dir,float fade,Random r){
+  int s=p[0],g=p[3],alpha=(int)(fade*205);
+  float q=smooth(.08f,.88f,t),phase=mix(-.16f,1.16f,q);
+  float y=Math.max(.02f,Math.min(height+.08f,(dir==1?1-phase:phase)*height));
+  float charge=smooth(.02f,.24f,t),release=smooth(.76f,.99f,t),body=charge*(1-release);
+  float pulse=(float)Math.exp(-Math.pow((t-.86)*11,2));
+  float orbit=mix(.76f,.43f,charge)+release*.32f;
+  int A=p[1],B=p[2];
+  // Every new style has its own motifs; geometry budget is bounded per player.
+  if(s==26){ // opposing streams meet at moving energy front, then eject fragments
+   for(int j=0;j<6;j++){float yy=dir==2?height*.5f+(j%2==0?1:-1)*q*height*.43f:y;
+    arcPath(b,m,orbit+j*.018f,yy,j*Math.PI/3+t*(j%2==0?9:-9),j%2==0?4.5f:-4.5f,j%2==0?.58f:-.58f,.065f,j%2==0?A:B,alpha,g,22,.012f);}
+   for(int j=0;j<10;j++){double a=j*Math.PI/5+t*4;Vector3f v=polar(a,.43f+pulse*.45f,y);shard(b,m,v,a,.027f,.07f,B,(int)(alpha*pulse),g);}
+  }else if(s==27){ // concentric radiation field and three-lobed symbol
+   for(int j=0;j<4;j++){float age=(t*2+j*.25f)%1f;float yy=dir==2?height*.5f+(j%2==0?1:-1)*q*height*.43f:y;ring(b,m,.4f+age*.48f,yy+(age-.5f)*.18f,t*2+j,36,.05f,j%2==0?A:B,(int)(alpha*(1-age)),g);}
+   for(int j=0;j<3;j++){double a=t*3+j*Math.PI*2/3;Vector3f v=polar(a,.52f,y);shard(b,m,v,a,.055f,.09f,B,alpha,g);}
+  }else if(s==28){ // projection cage, horizontal scan planes and sparse code fragments
+   for(int j=0;j<3;j++){float yy=dir==2?height*.5f+(j-1)*q*height*.4f:y+(j-1)*.12f;ring(b,m,.47f+j*.018f,yy,t*1.3,4,0,j==1?B:A,alpha/(j==1?1:2),g);}
+   outline(b,m,0,Math.max(0,y-.3f),0,.46f,.58f,.31f,A,alpha/3,g);
+   for(int j=0;j<8;j++){double a=j*Math.PI/4;line(b,m,polar(a,.43f,Math.max(0,y-.45f)),polar(a,.43f,Math.min(height,y+.45f)),.004f,B,alpha/2,g);}
+  }else if(s==29){ // fractured rift frames, angular luminous edges
+   for(int j=0;j<4;j++){double a=t*3+j*Math.PI/2;float yy=dir==2?height*.5f+(j%2==0?1:-1)*q*height*.43f:y;arcPath(b,m,orbit,yy,a,2.4f,.9f,.09f,j%2==0?A:B,alpha,g,8,.014f);}
+   for(int j=0;j<13;j++){double a=r.nextDouble()*Math.PI*2+t*2;float yy=y+(r.nextFloat()-.5f)*.8f;shard(b,m,polar(a,orbit+.12f,yy),a,.045f,.10f,j%3==0?B:A,alpha/2,g);}
+  }else if(s==30){ // wind-driven fine grains, gather and scatter
+   for(int j=0;j<36;j++){double a=r.nextDouble()*Math.PI*2+t*7;float yy=(dir==2?height*.5f+(j%2==0?1:-1)*q*height*.42f:y)+(r.nextFloat()-.5f)*.58f;float rad=orbit+r.nextFloat()*.25f;Vector3f v=polar(a,rad,yy);box(b,m,v,.008f+r.nextFloat()*.018f,j%4==0?B:A,alpha/2);}
+   for(int j=0;j<3;j++)arcPath(b,m,orbit,y,j*2.1+t*6,5.2f,.42f,.055f,A,alpha/3,g,25,.016f);
+  }else if(s==31){ // twisting plasma flux, hot filaments and softer outer sheath
+   for(int j=0;j<7;j++){float yy=dir==2?height*.5f+(j%2==0?1:-1)*q*height*.43f:y;arcPath(b,m,orbit+j*.014f,yy,t*7+j*.9,4.4f,.7f,.08f,j%2==0?A:B,alpha,g,26,.016f);}
+   ring(b,m,.49f+pulse*.4f,y,t*2,36,.08f,B,(int)(alpha*pulse),g);
+  }else if(s==32){ // broad faceted shards plus brilliant edges
+   for(int j=0;j<22;j++){double a=r.nextDouble()*Math.PI*2+t*2.2;float yy=(dir==2?height*.5f+(j%2==0?1:-1)*q*height*.43f:y)+(r.nextFloat()-.5f)*.7f;float rad=.38f+.25f*body+r.nextFloat()*.15f+release*.38f;shard(b,m,polar(a,rad,yy),a+t*2,.035f+r.nextFloat()*.06f,.06f+r.nextFloat()*.1f,j%3==0?B:A,alpha,g);}
+  }else if(s==33){ // travelling wave trains and waveform trace
+   for(int j=0;j<5;j++){float age=(t*2.2f+j*.2f)%1;float yy=(dir==2?height*.5f+(j%2==0?1:-1)*q*height*.43f:y)+(age-.5f)*.52f;ring(b,m,.39f+age*.44f,yy,t*4+j,40,.05f*(float)Math.sin(t*20+j),j%2==0?A:B,(int)(alpha*(1-age)),g);}
+   arcPath(b,m,.55f,y,t*3,6.28f,0,.09f,B,alpha,g,36,.006f);
+  }else if(s==34){ // molten seams, rising sparks and cooling shell fragments
+   for(int j=0;j<6;j++){double a=j*1.047+t*2.5;arcPath(b,m,.42f,y,a,2.2f,.65f,.07f,j%2==0?A:B,alpha,g,15,.013f);}
+   for(int j=0;j<24;j++){double a=r.nextDouble()*Math.PI*2+t*5;float yy=y+(r.nextFloat()-.35f)*.65f;Vector3f v=polar(a,.42f+r.nextFloat()*.23f,yy);box(b,m,v,.012f+r.nextFloat()*.024f,j%3==0?B:A,alpha/2);}
+  }else if(s==35){ // long airy spirals, soft wisps; no block-like particles
+   for(int j=0;j<6;j++)arcPath(b,m,orbit+j*.025f,dir==2?height*.5f+(j%2==0?1:-1)*q*height*.42f:y,t*8+j*1.05,6.1f,.88f,.055f,j%2==0?A:B,alpha/2,g,32,.009f);
+  }else if(s==36){ // darkening corona, two tilted orbital arcs and golden release
+   ring(b,m,.52f,y,t*2,48,.09f,B,alpha,g);ring(b,m,.59f,y,-t*2,48,.16f,A,alpha/2,g);
+   for(int j=0;j<12;j++){double a=j*Math.PI/6+t*3;Vector3f v=polar(a,.53f,y),u=polar(a+.05,.53f+.12f*body+.22f*pulse,y+.04f*(float)Math.sin(a));line(b,m,v,u,.007f,B,alpha,g);}
+  }else if(s==37){ // actual 3D zero/one glyphs in a rotating data curtain
+   for(int j=0;j<14;j++){double a=j*Math.PI*2/14+t*2;for(int k=0;k<4;k++){float yy=(dir==2?height*.5f+(j%2==0?1:-1)*q*height*.42f:y)+(k-1.5f)*.095f;Vector3f v=polar(a,.49f,yy);digit(b,m,v,a+Math.PI/2,.016f,r.nextBoolean(),k==0?B:A,alpha*(4-k)/4,g);}}
+  }else if(s==38||s==41){ // horizontal offset bars and glitch fragments; no fullscreen flashing
+   int count=s==41?25:17;
+   for(int j=0;j<count;j++){double a=r.nextDouble()*Math.PI*2;float yy=y+(r.nextFloat()-.5f)*.72f;float step=(float)Math.sin(t*27+j);Vector3f v=polar(a,.43f+r.nextFloat()*.14f,yy).add(step*.10f,0,0);float w=.04f+r.nextFloat()*.16f;line(b,m,new Vector3f(v).add(-w,0,0),new Vector3f(v).add(w,0,0),.005f,j%2==0?A:B,alpha/2,g);if(s==41&&j%3==0)box(b,m,v,.023f,A,alpha/2);}
+   if(s==41){outline(b,m,0,Math.max(0,y-.32f),0,.48f,.64f,.30f,B,(int)(alpha*.45f),g);ring(b,m,.48f+pulse*.32f,y,t*4,4,0,A,(int)(alpha*pulse),g);}
+  }else if(s==39){ // ghost wisps and receding silhouette outline
+   for(int j=0;j<5;j++)arcPath(b,m,.45f+j*.025f,dir==2?height*.5f+(j%2==0?1:-1)*q*height*.42f:y,t*3+j*1.26,4.1f,.85f,.08f,j%2==0?A:B,alpha/2,g,26,.021f);
+   outline(b,m,0,height*.72f,-.09f,.23f,height*.25f,.23f,B,(int)(alpha*body/4),g);
+  }else if(s==40){ // dipolar loops and orbiting metal fragments
+   for(int j=0;j<6;j++){double a=j*Math.PI/3+t*2;Vector3f prev=null;for(int k=0;k<=32;k++){double u=k*Math.PI*2/32;float rr=.28f+.50f*(float)Math.pow(Math.sin(u*.5),2);Vector3f v=polar(a,rr,height*.5f+.54f*(float)Math.sin(u));if(prev!=null)line(b,m,prev,v,.006f,j%2==0?A:B,alpha*2/3,g);prev=v;}}
+   for(int j=0;j<12;j++){double a=j*Math.PI/6+t*5;box(b,m,polar(a,orbit,y+(r.nextFloat()-.5f)*.4f),.022f,j%2==0?A:B,alpha/2);}
   }
  }
  private static void line(VertexConsumer b,Matrix4f m,Vector3f a,Vector3f c,float w,int color,int alpha,int glow){

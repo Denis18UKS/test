@@ -6,6 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
+  shader-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y glslang-tools
+      - run: python3 tools/check_effects_glsl.py
   build:
     strategy:
       fail-fast: false
@@ -27,7 +33,7 @@ jobs:
       - run: |
           mkdir -p output
           find ${{ matrix.loader }}/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} output/ \;
-          zip -qr output/TRASkin-${{ matrix.loader }}-1.0.5-Sources.zip ${{ matrix.loader }}/src ${{ matrix.loader }}/build.gradle ${{ matrix.loader }}/settings.gradle common README.md .github/workflows/traskin.yml
+          zip -qr output/TRASkin-${{ matrix.loader }}-1.0.6-Sources.zip ${{ matrix.loader }}/src ${{ matrix.loader }}/build.gradle ${{ matrix.loader }}/settings.gradle common README.md .github/workflows/traskin.yml
       - uses: actions/upload-artifact@v4
         with:
           name: TRASkin-${{ matrix.loader }}
@@ -37,7 +43,7 @@ jobs:
       - run: |
           mkdir -p effects-output
           find effects-${{ matrix.loader }}/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} effects-output/ \;
-          zip -qr effects-output/TRASkin-Effects-${{ matrix.loader }}-1.1.0-Sources.zip effects-${{ matrix.loader }}/src effects-${{ matrix.loader }}/build.gradle effects-${{ matrix.loader }}/settings.gradle effects-common EFFECTS.md .github/workflows/traskin.yml
+          zip -qr effects-output/TRASkin-Effects-${{ matrix.loader }}-1.2.0-Sources.zip effects-${{ matrix.loader }}/src effects-${{ matrix.loader }}/build.gradle effects-${{ matrix.loader }}/settings.gradle effects-common EFFECTS.md .github/workflows/traskin.yml
       - uses: actions/upload-artifact@v4
         with:
           name: TRASkin-Effects-${{ matrix.loader }}

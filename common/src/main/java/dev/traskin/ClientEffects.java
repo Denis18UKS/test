@@ -15,7 +15,7 @@ public final class ClientEffects {
   if(profiles==null||shader()==null)return null;
   try{
    int[] a=profiles.get();if(a==null||a.length!=8)return null;a=a.clone();
-   a[0]=clamp(a[0],0,25);a[1]&=0xffffff;a[2]&=0xffffff;a[3]=clamp(a[3],0,255);a[4]=clamp(a[4],0,255);
+   a[0]=clamp(a[0],0,41);a[1]&=0xffffff;a[2]&=0xffffff;a[3]=clamp(a[3],0,255);a[4]=clamp(a[4],0,255);
    a[5]=clamp(a[5],-1,2);a[6]=a[6]==0?0:clamp(a[6],500,5000);a[7]=a[7]==0?0:1;return a;
   }catch(RuntimeException e){return null;}
  }
