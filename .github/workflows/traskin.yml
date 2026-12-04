@@ -27,9 +27,19 @@ jobs:
       - run: |
           mkdir -p output
           find ${{ matrix.loader }}/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} output/ \;
-          zip -qr output/TRASkin-${{ matrix.loader }}-1.0.3-Sources.zip ${{ matrix.loader }}/src ${{ matrix.loader }}/build.gradle ${{ matrix.loader }}/settings.gradle common README.md .github/workflows/traskin.yml
+          zip -qr output/TRASkin-${{ matrix.loader }}-1.0.4-Sources.zip ${{ matrix.loader }}/src ${{ matrix.loader }}/build.gradle ${{ matrix.loader }}/settings.gradle common README.md .github/workflows/traskin.yml
       - uses: actions/upload-artifact@v4
         with:
           name: TRASkin-${{ matrix.loader }}
           path: output/
+          if-no-files-found: error
+      - run: gradle --no-daemon -p effects-${{ matrix.loader }} build
+      - run: |
+          mkdir -p effects-output
+          find effects-${{ matrix.loader }}/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} effects-output/ \;
+          zip -qr effects-output/TRASkin-Effects-${{ matrix.loader }}-1.0.0-Sources.zip effects-${{ matrix.loader }}/src effects-${{ matrix.loader }}/build.gradle effects-${{ matrix.loader }}/settings.gradle effects-common EFFECTS.md .github/workflows/traskin.yml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TRASkin-Effects-${{ matrix.loader }}
+          path: effects-output/
           if-no-files-found: error

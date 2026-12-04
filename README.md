@@ -1,4 +1,4 @@
-# TRASkin 1.0.3 — experimental
+# TRASkin 1.0.4 — experimental
 Fabric 1.20.1 (Java 17, Fabric API) / NeoForge 1.21.1 (Java 21). Install matching JAR on every client and server. No Iris or OptiFine required; shader-pack compatibility is not verified.
 Place 64x64 PNG skin files in server working directory traskins/. Names ending _slim select Alex, _wide select Steve; otherwise retain the account's original model. Commands require permission level 2:
 - /traskin <skin> [player|selector] (without .png, TAB supported; omitted target means self)
@@ -17,3 +17,6 @@ First-person base arm and sleeve now use the same persistent custom texture as t
 
 ## 1.0.3
 Removed target-first and automatic name/order detection. Native Brigadier command tree: skin word with server skin suggestions, followed by optional native player selector. No target means executing player only; console must specify a target. Unknown skins fail without changing assignments. No rendering, shader, networking or persistence changes.
+
+## 1.0.4
+Optional client effects extension API. Base behavior and wire protocol remain unchanged without an installed extension. See EFFECTS.md. Client profiles are local only; server command syntax remains skin-first.
