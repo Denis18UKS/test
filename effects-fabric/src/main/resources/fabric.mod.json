@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "traskin_effects",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "name": "TRASkin Effects",
   "description": "Optional client visual transformation editor",
   "environment": "client",
@@ -15,6 +15,6 @@
     "minecraft": "1.20.1",
     "java": ">=17",
     "fabric-api": "*",
-    "traskin": ">=1.0.4"
+    "traskin": ">=1.0.5"
   }
 }

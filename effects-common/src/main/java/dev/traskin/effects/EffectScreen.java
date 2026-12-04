@@ -14,7 +14,7 @@ final class EffectScreen extends Screen {
  @Override protected void init(){
   w=Math.min(360,width-12);left=(width-w)/2;top=Math.max(8,(height-226)/2);panel=Math.min(188,w*57/100);previewX=left+panel+8;previewW=w-panel-8;previewH=Math.max(70,Math.min(152,height-top-66));
   int x=left,y=top+20;
-  addRenderableWidget(Button.builder(txt("Стиль: "+Settings.STYLES[draft.style]),b->{draft.preset((draft.style+1)%Settings.STYLES.length);b.setMessage(txt("Стиль: "+Settings.STYLES[draft.style]));primary.setValue(hex(draft.primary));secondary.setValue(hex(draft.secondary));}).bounds(x,y,panel,20).build());y+=23;
+  addRenderableWidget(Button.builder(txt(Settings.STYLES[draft.style]+" ▾"),b->{if(colors())minecraft.setScreen(new StyleScreen(this,draft));}).bounds(x,y,panel,20).build());y+=23;
   addRenderableWidget(Button.builder(txt("Направление: "+Settings.DIRECTIONS[draft.direction+1]),b->{draft.direction=draft.direction==2?-1:draft.direction+1;b.setMessage(txt("Направление: "+Settings.DIRECTIONS[draft.direction+1]));}).bounds(x,y,panel,20).build());y+=23;
   addRenderableWidget(new Slider(x,y,panel,draft.glow/255.,v->draft.glow=(int)Math.round(v*255),v->"Свечение: "+Math.round(v*100)+"%"));y+=23;
   addRenderableWidget(new Slider(x,y,panel,draft.intensity/255.,v->draft.intensity=(int)Math.round(v*255),v->"Интенсивность: "+Math.round(v*100)+"%"));y+=23;
@@ -28,6 +28,7 @@ final class EffectScreen extends Screen {
   addRenderableWidget(Button.builder(txt("Отмена"),b->onClose()).bounds(x+half+4,bottom,half,20).build());
   addRenderableWidget(Button.builder(txt("Предпросмотр"),b->{if(colors())status=Bridge.preview(draft)?"Пробный костюм":"Нужен мир и загруженный GLSL";}).bounds(previewX,top+previewH+24,previewW,20).build());
  }
+ void chooseStyle(int style){if(style!=draft.style)draft.preset(style);}
  private boolean colors(){if(!valid(primary.getValue())||!valid(secondary.getValue())){status="Цвет: #RRGGBB";return false;}return true;}
  private static boolean valid(String s){return s.matches("#?[0-9a-fA-F]{6}");}
  private static int parse(String s){return Integer.parseInt(s.replace("#",""),16);}

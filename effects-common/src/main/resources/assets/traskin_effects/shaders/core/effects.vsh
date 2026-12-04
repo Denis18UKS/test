@@ -7,6 +7,7 @@ in vec2 UV0;
 in ivec2 UV1;
 in ivec2 UV2;
 in vec3 Normal;
+uniform sampler2D Sampler0;
 uniform sampler2D Sampler1;
 uniform sampler2D Sampler2;
 uniform mat4 ModelViewMat;
@@ -22,7 +23,20 @@ out vec4 overlayColor;
 out vec2 texCoord;
 out float localHeight;
 void main(){
- gl_Position=ProjMat*ModelViewMat*vec4(Position,1.0);
+ vec3 pos=Position;
+ int style=int(round(texelFetch(Sampler0,ivec2(3,128),0).r*255.));
+ vec4 m=texelFetch(Sampler0,ivec2(0,128),0);
+ float t=(round(m.r*255.)+256.*round(m.g*255.))/65535.;
+ float strength=texelFetch(Sampler0,ivec2(1,128),0).g;
+ float local=dot(WavePlane,vec4(Position,1.));
+ if(style==8){
+  float row=floor(local*22.),tick=floor(t*29.);
+  float rnd=fract(sin(row*127.1+tick*311.7)*43758.5453);
+  float fade=smoothstep(0.,.07,t)*(1.-smoothstep(.93,1.,t));
+  float scale=clamp(1./max(length(WavePlane.xyz),.001),.2,100.);
+  pos.x+=(rnd-.5)*step(.70,rnd)*.10*scale*fade*strength;
+ }
+ gl_Position=ProjMat*ModelViewMat*vec4(pos,1.0);
  vec3 v=(ModelViewMat*vec4(Position,1.0)).xyz;
  vertexDistance=FogShape==0?length(v):max(length(v.xz),abs(v.y));
  vertexColor=minecraft_mix_light(Light0_Direction,Light1_Direction,Normal,Color);
