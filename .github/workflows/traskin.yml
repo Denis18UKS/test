@@ -43,7 +43,7 @@ jobs:
       - run: |
           mkdir -p effects-output
           find effects-${{ matrix.loader }}/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} effects-output/ \;
-          zip -qr effects-output/TRASkin-Effects-${{ matrix.loader }}-1.2.0-Sources.zip effects-${{ matrix.loader }}/src effects-${{ matrix.loader }}/build.gradle effects-${{ matrix.loader }}/settings.gradle effects-common EFFECTS.md .github/workflows/traskin.yml
+          zip -qr effects-output/TRASkin-Effects-${{ matrix.loader }}-1.2.1-Sources.zip effects-${{ matrix.loader }}/src effects-${{ matrix.loader }}/build.gradle effects-${{ matrix.loader }}/settings.gradle effects-common EFFECTS.md tools/check_effects_glsl.py .github/workflows/traskin.yml
       - uses: actions/upload-artifact@v4
         with:
           name: TRASkin-Effects-${{ matrix.loader }}

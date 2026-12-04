@@ -9,7 +9,7 @@ final class EffectScreen extends Screen {
  private EditBox primary,secondary;
  private int left,top,panel,w,previewX,previewW,previewH;
  private String status="";
- EffectScreen(){super(Component.literal("TRASkin Effects"));}
+ EffectScreen(){super(Component.literal("TRASkin — трансформации"));}
  private Component txt(String s){return Component.literal(s);}
  @Override protected void init(){
   w=Math.min(360,width-12);left=(width-w)/2;top=Math.max(8,(height-226)/2);panel=Math.min(188,w*57/100);previewX=left+panel+8;previewW=w-panel-8;previewH=Math.max(70,Math.min(152,height-top-66));
@@ -26,7 +26,7 @@ final class EffectScreen extends Screen {
   int bottom=Math.min(height-22,top+205);
   addRenderableWidget(Button.builder(txt("Сохранить"),b->{if(!colors())return;try{Settings.save(draft);status="Сохранено";onClose();}catch(Exception e){status="Ошибка сохранения";}}).bounds(x,bottom,half,20).build());
   addRenderableWidget(Button.builder(txt("Отмена"),b->onClose()).bounds(x+half+4,bottom,half,20).build());
-  addRenderableWidget(Button.builder(txt("Предпросмотр"),b->{if(colors())status=Bridge.preview(draft)?"Пробный костюм":"Нужен мир и загруженный GLSL";}).bounds(previewX,top+previewH+24,previewW,20).build());
+  addRenderableWidget(Button.builder(txt("Предпросмотр"),b->{if(colors())status=Bridge.preview(draft)?"Пробный костюм":"Нужен мир и загруженный шейдер";}).bounds(previewX,top+previewH+24,previewW,20).build());
  }
  void chooseStyle(int style){if(style!=draft.style)draft.preset(style);}
  private boolean colors(){if(!valid(primary.getValue())||!valid(secondary.getValue())){status="Цвет: #RRGGBB";return false;}return true;}

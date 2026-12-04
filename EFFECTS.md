@@ -1,4 +1,4 @@
-# TRASkin Effects 1.2.0 (beta)
+# TRASkin Effects 1.2.1 (beta)
 Optional client-only expansion, requires TRASkin 1.0.6 on the client and the appropriate loader. The base mod is still required for actual skin changes; install base on server and clients. The server does not need the Effects jar. No new packets.
 F8 in world opens a Russian-language editor (rebind in Controls). Select Electric, Magical, Nanotech, Symbiote, Glitch, Fire, Shadow, or Quantum, colors, glow, effect intensity, direction, visual duration (server default or local override), optional additional lightning, and save. This is a global client profile, never a per-skin assignment. Changes apply to the next transformation; clients without the DLC see the original effect. Client config is config/traskin-effects.json. Local duration overrides can diverge from server timing.
 Preview uses a temporary demonstration texture only inside the GUI model rendering scope; never sends a packet or changes server assignments. Click Preview to play again; close to dispose. The preview target is a synthetic suit, not a file in traskins.
@@ -9,3 +9,6 @@ The styles use a dedicated GLSL shader and procedural 3D ribbon/quad geometry, n
 
 ## 1.2.0
 42 styles. Added Antimatter, Radiation, Hologram, Dimension Rift, Sandstorm, Plasma, Mirror, Resonance, Magma, Wind, Eclipse, Binary, VHS Glitch, Spectral, Magnetic, Fatal Error. New styles use staged skin reveal, layered emissive shading and style-specific 3D geometry. Hologram and Spectral use ordered cutout coverage rather than true alpha blending. Mirror is stylized, without environment reflection. Resonance is procedural, not audio-reactive; Radiation has no gameplay effects. Library remembers last page and query in config/traskin-effects-library.json independently of the saved visual profile. English/Russian search, native EditBox clipboard shortcuts and clear button. Existing 26 style indices unchanged. Runtime visual testing remains required.
+
+## 1.2.1
+Russian display names for all 42 styles, including the selected style and library tooltips. English and previous Russian search aliases, style indices, colors, saved page and profile remain unchanged. Core 1.0.6 remains compatible; no server update required.

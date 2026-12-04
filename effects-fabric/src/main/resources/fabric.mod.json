@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "traskin_effects",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "name": "TRASkin Effects",
   "description": "Optional client visual transformation editor",
   "environment": "client",
