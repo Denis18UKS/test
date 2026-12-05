@@ -26,3 +26,6 @@ Client extension style range expanded to 0–25. No changes to packets, commands
 
 ## 1.0.6
 Client extension range 0–41 for Effects 1.2.0. Network protocol, server commands and storage unchanged.
+
+## 1.0.7
+Client extension range 0–65 for Effects 1.3.0. Network packets, commands and server behavior unchanged.

@@ -117,6 +117,59 @@ void main(){
   dissolve=build*.62*power*ridge(d,3.)*(.35+.65*spirit);
  }else if(style==40){
   float field=sin(uv.x*21.+h*17.+flow*3.-t*14.);d+=field*.06;pattern=ridge(field,10.)*1.7+ridge(facets(uv*15.),27.)*.55;tint=mix(c1,c2,.5+.5*sin(uv.x*8.+t*5.));tintMix=.45;hot=strike*.4;
+ }else if(style==42){ // data corruption: coarse block tearing + channel shift
+  vec2 cell=floor(uv*vec2(20.,36.));float tick=floor(t*13.);float err=hash(vec2(cell.y,tick));float burst=smoothstep(.55,.9,err);d+=(hash(cell+tick)-.5)*.32;softness=.012;
+  int dx=int(round((err-.5)*12.*burst*build*power));ivec2 r=clamp(px+ivec2(dx,0),ivec2(0),ivec2(63)),l=clamp(px-ivec2(dx,0),ivec2(0),ivec2(63));
+  a.r=texelFetch(Sampler0,r,0).r;a.b=texelFetch(Sampler0,l,0).b;b.r=texelFetch(Sampler0,r+ivec2(0,64),0).r;b.b=texelFetch(Sampler0,l+ivec2(0,64),0).b;
+  pattern=burst*(.8+ridge(fract(uv.y*34.)-.5,15.));dissolve=build*power*.3*burst*ridge(d,4.);tintMix=.45;hot=strike*.3;
+ }else if(style==43){ // shutdown, loading grid, reboot
+  float boot=smoothstep(.32,.68,t);d=h-mix(-.24,1.24,boot);vec2 grid=abs(fract(uv*16.)-.5);float mesh=smoothstep(.42,.49,max(grid.x,grid.y));pattern=mesh*1.5+ridge(fract(h*4.-t*3.)-.5,22.);veil=build*.8;dissolve=build*power*.55*(1.-mesh);bandScale=4.;tintMix=.75;hot=strike*.55;
+ }else if(style==44){ // fractured reality
+  float split=facets(uv*9.);float sector=hash(floor(uv*9.));d+=(sector-.5)*.42;softness=.018;pattern=ridge(split,30.)*2.+ridge(sin(h*50.-t*18.),9.);tint=mix(c1,c2,sector);tintMix=.65;dissolve=build*power*.35*step(.6,sector)*ridge(d,4.);hot=strike*.4;
+ }else if(style==45){ // circuit traces and nodes
+  vec2 q=uv*16.;vec2 cell=floor(q);vec2 v=abs(fract(q)-.5);float trace=1.-smoothstep(.035,.12,hash(cell)>.5?v.x:v.y);float node=1.-smoothstep(.09,.18,length(v));pattern=trace*(.35+.65*max(sin(h*24.-t*20.),0.))+node*1.8;softness=.035;d+=(hash(cell)-.5)*.10;tintMix=.45;hot=node*build*.5;
+ }else if(style==46){ // shrinking pixel tiles
+  float block=mix(8.,32.,smoothstep(.40,.90,t));vec2 cell=floor(uv*block);d+=(hash(cell)-.5)*.37;softness=.012;vec2 q=abs(fract(uv*block)-.5);pattern=smoothstep(.33,.49,max(q.x,q.y))*1.5;
+  ivec2 samplePx=clamp(ivec2(floor((cell+.5)/block*64.)),ivec2(0),ivec2(63));a.rgb=mix(a.rgb,texelFetch(Sampler0,samplePx,0).rgb,build*power);b.rgb=mix(b.rgb,texelFetch(Sampler0,samplePx+ivec2(0,64),0).rgb,build*power);dissolve=build*power*.3*ridge(d,5.);tintMix=.35;
+ }else if(style==47){ // triangular mesh
+  vec2 q=fract(uv*13.);float edge=min(min(min(q.x,q.y),min(1.-q.x,1.-q.y)),abs(q.x-q.y));float wire=ridge(edge,40.);pattern=wire*1.7;d+=(hash(floor(uv*13.))-.5)*.16;veil=build*.5;dissolve=build*power*.55*(1.-wire)*ridge(d,3.);tintMix=.65;
+ }else if(style==48){ // supernova: concentrate, release, decay
+  float charge=exp(-pow((t-.58)*6.,2.));float wave=length(vec2(uv.x-.5,h-.5));pattern=ridge(wave-(t-.48)*2.,13.)*2.+fine*charge;d+=(flow-.5)*.16;hot=charge*.5+strike*.75;bandScale=5.;tint=mix(c1,c2,charge);tintMix=.65;
+ }else if(style==49){ // aurora curtains
+  float curtain=sin(uv.x*17.+h*13.+flow*6.-t*12.);d+=curtain*.075;pattern=pow(.5+.5*curtain,6.)+fine*.45;softness=.13;tint=mix(c1,c2,.5+.5*sin(uv.x*9.+h*8.-t*5.));tintMix=.8;bandScale=5.;
+ }else if(style==50){ // wormhole spiral
+  vec2 v=vec2(uv.x-.5,h-.5);float rad=length(v);float angle=atan(v.y,v.x+.00001);float spiral=sin(angle*4.-rad*40.+t*18.);d+=spiral*.09;pattern=pow(.5+.5*spiral,9.)+ridge(rad-.28,14.);veil=build*.55;tintMix=.58;bandScale=6.;
+ }else if(style==51){ // gravity wave interference
+  float w=sin(h*40.-t*24.)+sin(h*61.+uv.x*7.-t*17.);d+=w*.035;pattern=pow(.5+.25*w,8.)*1.6;tint=mix(c1,c2,.5+.25*w);tintMix=.55;bandScale=6.;hot=strike*.25;
+ }else if(style==52){ // stardust
+  vec2 c=floor(uv*64.);float star=step(.88,hash(c));d+=(hash(c)-.5)*.19;pattern=star*(.6+.4*sin(hash(c+9.)*16.+t*13.))*2.+flow*.45;tintMix=.6;tint=mix(c1,c2,fine);dissolve=build*power*.42*star*ridge(d,4.);
+ }else if(style==53){ // dark matter contours
+  float tendril=fbm(uv*8.+vec2(t*2.,-t*3.));d+=(tendril-.5)*.28;pattern=ridge(facets(uv*12.+tendril*.6),25.)*1.6+ridge(sin(h*22.+tendril*8.),12.);veil=build*.9;tintMix=.35;bandScale=5.;
+ }else if(style==54){ // magical metamorphosis: flowing ribbons, sequential costume
+  float ribbon=sin(uv.x*15.+h*22.-t*11.);d+=ribbon*.03;pattern=ridge(ribbon,13.)*1.7+step(.95,hash(floor(uv*58.)))*1.3;softness=.085;tintMix=.5;tint=mix(c1,c2,.5+.5*ribbon);hot=strike*.4;
+ }else if(style==55){ // butterfly wing motifs
+  vec2 q=fract(uv*9.)-.5;float wing=abs(length(vec2(abs(q.x)-.19,q.y*.9))-.18);d+=(flow-.5)*.14;pattern=ridge(wing,32.)*1.6+ridge(q.x,45.)*.55;tintMix=.48;softness=.09;
+ }else if(style==56){ // angelic gold
+  float feather=sin(uv.y*27.+abs(sin(uv.x*20.))*4.-t*8.);d+=feather*.04;pattern=pow(.5+.5*feather,9.)+ridge(d,25.);tint=c2;tintMix=.85;hot=strike*.55;bandScale=5.;
+ }else if(style==57){ // demonic cracks
+  float crack=facets(uv*16.+flow*.4);d+=(flow-.5)*.22;pattern=ridge(crack,35.)*2.2;veil=build*.7;hot=ridge(crack,65.)*.55;tintMix=.5;
+ }else if(style==58){ // flowers with radial petal shapes
+  vec2 q=fract(uv*10.)-.5;float angle=atan(q.y,q.x+.00001);float petal=abs(length(q)-(.17+.08*cos(angle*5.)));pattern=ridge(petal,35.)*1.6+ridge(length(q),25.);d+=(flow-.5)*.12;tint=mix(c1,c2,fine);tintMix=.5;hot=strike*.3;
+ }else if(style==59){ // ink capillary spread
+  float ink=fbm(uv*9.+vec2(t*3.,-t*5.));d+=(ink-.5)*.36;softness=.028;pattern=ridge(ink-.52,35.)+ridge(facets(uv*15.),23.)*.45;veil=build*.85;tintMix=.4;bandScale=7.;
+ }else if(style==60){ // reversible mosaic tiles
+  vec2 q=uv*10.;vec2 cell=floor(q);float local=clamp((t-h*.55)*3.,0.,1.);float flip=abs(cos(local*3.14159));d+=(hash(cell)-.5)*.23;softness=.012;pattern=ridge(fract(q.x)-.5,14.)*(1.-flip)+smoothstep(.42,.49,max(abs(fract(q.x)-.5),abs(fract(q.y)-.5)));tintMix=.5;dissolve=build*power*.27*(1.-flip)*ridge(d,5.);
+ }else if(style==61){ // folded paper facets
+  vec2 q=fract(uv*12.);float fold=abs(q.x-q.y);d+=(hash(floor(uv*12.))-.5)*.22;pattern=ridge(fold,30.)+pow(.5+.5*sin(fold*8.+t*7.),5.);tintMix=.6;tint=mix(c1,c2,step(q.x,q.y));softness=.02;
+ }else if(style==62){ // soap film
+  vec2 q=fract(uv*9.)-.5;float edge=abs(length(q)-.36);float hue=fract(length(q)*3.+t*.8+flow);pattern=ridge(edge,22.)*1.8;d+=(flow-.5)*.13;tint=mix(spectrum(hue),mix(c1,c2,.5),.4);tintMix=.68;dissolve=build*power*.25*ridge(d,5.);
+ }else if(style==63){ // living paint
+  float paint=fbm(uv*6.+vec2(t*3.,-t*4.));d+=(paint-.5)*.36;pattern=ridge(paint-.5,20.)*1.3+fine*.5;tint=mix(c1,c2,smoothstep(.3,.7,paint));tintMix=.8;softness=.05;bandScale=5.;
+ }else if(style==64){ // mechanical assembly plates and seams
+  vec2 q=uv*vec2(12.,9.);vec2 grid=abs(fract(q)-.5);float cell=hash(floor(q));d+=(cell-.5)*.23;softness=.015;pattern=smoothstep(.40,.49,max(grid.x,grid.y))*.95+ridge(length(grid)-.16,30.)*.7;tintMix=.45;tint=mix(c1,c2,cell);hot=strike*.35;
+ }else if(style==65){ // overlapping universes
+  float echo=sin(h*32.+uv.x*18.-t*18.)+sin(h*27.-uv.x*23.+t*12.);d+=echo*.045;pattern=ridge(echo,8.)*1.7;tint=mix(c1,c2,.5+.25*echo);tintMix=.65;veil=build*.24;hot=strike*.4;bandScale=6.;
+
  }
  // Energy is locally concentrated at the transition, with a restrained final pulse.
  hot*=fade*power;dissolve*=fade;

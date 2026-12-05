@@ -13,6 +13,7 @@ final class Geometry {
   float y=dir==1?1-phase:phase;
   VertexConsumer b=buffers.getBuffer(RenderType.lightning());Matrix4f m=pose.last().pose();
   Random r=new Random(id.getLeastSignificantBits()^((p[0]==0||p[0]==4)?(long)(t*60):17));
+  if(p[0]>=42){showcase(b,m,p,t,height,dir,fade,r);return;}
   if(p[0]>=26){cinematic(b,m,p,t,height,dir,fade,r);return;}
   if(p[0]>=8){expanded(b,m,p,t,height,dir,y,fade,r);return;}
   int style=p[0],n=style==1?24:style==4?18:style==2?16:style==7?4:6;
@@ -190,6 +191,126 @@ final class Geometry {
    for(int j=0;j<6;j++){double a=j*Math.PI/3+t*2;Vector3f prev=null;for(int k=0;k<=32;k++){double u=k*Math.PI*2/32;float rr=.28f+.50f*(float)Math.pow(Math.sin(u*.5),2);Vector3f v=polar(a,rr,height*.5f+.54f*(float)Math.sin(u));if(prev!=null)line(b,m,prev,v,.006f,j%2==0?A:B,alpha*2/3,g);prev=v;}}
    for(int j=0;j<12;j++){double a=j*Math.PI/6+t*5;box(b,m,polar(a,orbit,y+(r.nextFloat()-.5f)*.4f),.022f,j%2==0?A:B,alpha/2);}
   }
+ }
+ // New styles use deterministic bounded geometry and staged motion, not particle emitters.
+ private static void segment(VertexConsumer b,Matrix4f m,Vector3f a,Vector3f c,int color,int alpha,int g){line(b,m,a,c,.006f,color,alpha,g);}
+ private static void petal(VertexConsumer b,Matrix4f m,Vector3f v,double a,float w,float h,int c,int alpha,int g){
+  Vector3f u=polar(a,w,0),up=new Vector3f(0,h,0),tip=new Vector3f(v).add(up),left=new Vector3f(v).add(u).add(0,h*.35f,0),right=new Vector3f(v).sub(u).add(0,h*.35f,0);
+  quad(b,m,v,left,tip,right,c,alpha/3);segment(b,m,v,left,c,alpha,g);segment(b,m,left,tip,c,alpha,g);segment(b,m,tip,right,c,alpha,g);segment(b,m,right,v,c,alpha,g);
+ }
+ private static void sphere(VertexConsumer b,Matrix4f m,Vector3f center,float radius,int color,int alpha,int g,int n){
+  for(int axis=0;axis<3;axis++){Vector3f prev=null;for(int k=0;k<=n;k++){double a=k*Math.PI*2/n;float u=(float)Math.cos(a)*radius,v=(float)Math.sin(a)*radius;Vector3f next=new Vector3f(center).add(axis==0?u:axis==1?u:0,axis==0?0:axis==1?v:u,axis==0?v:axis==1?0:v);if(prev!=null)segment(b,m,prev,next,color,alpha,g);prev=next;}}
+ }
+ private static void echo(VertexConsumer b,Matrix4f m,float x,float z,float h,int c,int a,int g){
+  outline(b,m,x,h*.75f,z,.22f,h*.24f,.22f,c,a,g);outline(b,m,x,h*.39f,z,.23f,h*.36f,.13f,c,a,g);
+  for(int j=-1;j<=1;j+=2){outline(b,m,x+j*.33f,h*.37f,z,.10f,h*.36f,.10f,c,a,g);outline(b,m,x+j*.12f,0,z,.11f,h*.39f,.11f,c,a,g);}
+ }
+ private static void wing(VertexConsumer b,Matrix4f m,float h,float open,int side,boolean dark,int A,int B,int alpha,int g){
+  Vector3f root=new Vector3f(side*.12f,h*.64f,.18f);
+  for(int j=0;j<7;j++){
+   float q=j/6f,span=open*(.40f+q*.50f);
+   Vector3f elbow=new Vector3f(side*(.22f+span*.50f),h*(.78f+q*.09f),.27f+span*.16f);
+   Vector3f tip=new Vector3f(side*(.22f+span),h*(dark?.90f-q*.20f:.89f-q*.35f),.31f+span*.22f);
+   Vector3f low=new Vector3f(tip).add(-side*.15f,-.19f-q*.05f,.04f);
+   quad(b,m,root,elbow,tip,low,j%2==0?A:B,alpha/(dark?4:5));
+   segment(b,m,root,elbow,A,alpha,g);segment(b,m,elbow,tip,B,alpha,g);segment(b,m,tip,low,A,alpha*2/3,g);segment(b,m,low,root,A,alpha/2,g);
+  }
+  if(dark){Vector3f a=new Vector3f(side*.16f,h*.93f,0),q=new Vector3f(side*.24f,h*1.07f,-.02f),tip=new Vector3f(side*.32f,h*1.17f,-.06f);line(b,m,a,q,.03f,A,alpha,g);line(b,m,q,tip,.015f,B,alpha,g);}
+ }
+ private static void showcase(VertexConsumer b,Matrix4f m,int[] p,float t,float h,int dir,float fade,Random r){
+  int s=p[0],A=p[1],B=p[2],g=p[3],alpha=(int)(fade*200);
+  float q=smooth(.08f,.88f,t),charge=smooth(.03f,.25f,t),release=smooth(.76f,.99f,t),env=charge*(1-release);
+  float mid=Math.max(.03f,Math.min(h+.06f,(dir==1?1-mix(-.16f,1.16f,q):dir==2?.5f:mix(-.16f,1.16f,q))*h));
+  float rad=.65f-.22f*charge+.33f*release,pulse=(float)Math.exp(-Math.pow((t-.85)*10,2));
+  switch(s){
+   case 42 -> { // data bars, displaced chunks and restoring scan
+    for(int j=0;j<30;j++){double a=r.nextDouble()*Math.PI*2;float yy=mid+(r.nextFloat()-.5f)*.65f;Vector3f v=polar(a,rad,yy).add((float)Math.sin(t*21+j)*.11f,0,0);float w=.035f+r.nextFloat()*.13f;segment(b,m,new Vector3f(v).add(-w,0,0),new Vector3f(v).add(w,0,0),j%2==0?A:B,alpha,g);if(j%3==0)box(b,m,v,.025f,A,alpha/3);}
+    ring(b,m,.48f,mid,t*3,4,0,B,(int)(alpha*pulse),g);
+   }
+   case 43 -> { // boot cage and progress ticks
+    echo(b,m,0,0,h,A,(int)(alpha*env/2),g);
+    for(int j=0;j<16;j++){double a=j*Math.PI/8;int c=j/16f<q?B:A;segment(b,m,polar(a,.48f,mid),polar(a,.57f,mid),c,alpha,g);}
+    ring(b,m,.48f,mid,t*2,4,0,B,alpha,g);
+   }
+   case 44 -> { // discontinuous rift and alternate outline fragments
+    for(int j=0;j<15;j++){double a=r.nextDouble()*Math.PI*2;Vector3f v=polar(a,rad+.12f,mid+(r.nextFloat()-.5f)*.85f);shard(b,m,v,a+t*4,.04f,.10f,j%2==0?A:B,alpha,g);}
+    for(int j=-1;j<=1;j+=2)echo(b,m,j*.20f*env,j*.09f,h,j<0?A:B,(int)(alpha*env/4),g);
+   }
+   case 45 -> { // connected right-angle traces and luminous nodes
+    for(int j=0;j<14;j++){double a=j*Math.PI*2/14;float y0=Math.max(.03f,mid-.42f),y1=Math.min(h,mid+.32f);Vector3f u=polar(a,.43f,y0),v=polar(a,.43f,mix(y0,y1,.5f)),w=polar(a+.24,.43f,v.y),z=polar(a+.24,.43f,y1);segment(b,m,u,v,A,alpha,g);segment(b,m,v,w,A,alpha,g);segment(b,m,w,z,B,alpha,g);box(b,m,z,.018f,B,alpha/2);}
+   }
+   case 46 -> { // animated large-to-small voxels
+    for(int j=0;j<34;j++){double a=r.nextDouble()*Math.PI*2+t*3;float yy=mid+(r.nextFloat()-.5f)*.67f;float size=(.022f+.048f*r.nextFloat())*(1-.65f*release);box(b,m,polar(a,rad+r.nextFloat()*.18f,yy),size,j%2==0?A:B,alpha/2);}
+   }
+   case 47 -> { // triangulated wire cage with sweeping outline
+    for(int j=0;j<12;j++){double a=j*Math.PI/6,bb=(j+1)*Math.PI/6;float lo=Math.max(0,mid-.40f),hi=Math.min(h+.1f,mid+.40f);Vector3f u=polar(a,.46f,lo),v=polar(bb,.46f,lo),w=polar(a+.26,.46f,hi);segment(b,m,u,v,A,alpha,g);segment(b,m,v,w,B,alpha,g);segment(b,m,w,u,A,alpha,g);}
+    ring(b,m,.47f,mid,t,12,0,B,alpha,g);
+   }
+   case 48 -> { // stellar core, expanding spherical shock and ejecta
+    float burst=smooth(.52f,.91f,t);Vector3f center=new Vector3f(0,h*.51f,0);
+    sphere(b,m,center,.24f+burst*.95f,B,(int)(alpha*(1-burst)*.85f),g,40);
+    for(int j=0;j<24;j++){double a=r.nextDouble()*Math.PI*2;float v=r.nextFloat()*2-1;float rr=.30f+burst*.85f;Vector3f start=polar(a,rr*(float)Math.sqrt(1-v*v),h*.51f+rr*v);Vector3f end=polar(a,(rr+.10f)*(float)Math.sqrt(1-v*v),h*.51f+(rr+.1f)*v);segment(b,m,start,end,j%3==0?B:A,alpha,g);}
+   }
+   case 49 -> { // flowing aurora curtains
+    for(int j=0;j<6;j++){double a=j*Math.PI/3+t*2;arcPath(b,m,.46f+j*.025f,mid,a,4.9f,.85f,.10f,j%2==0?A:B,alpha*2/3,g,32,.027f);}
+   }
+   case 50 -> { // shrinking then opening spacetime tunnel
+    for(int j=0;j<7;j++){float yy=h*(.12f+j*.13f);float rr=.24f+.43f*Math.abs(2*t-1)+.09f*(float)Math.sin(j*.7+t*6);ring(b,m,rr,yy,t*5+j*.35,36,.12f,j%2==0?A:B,alpha*(8-j)/8,g);}
+   }
+   case 51 -> { // traveling gravitational wave trains
+    for(int j=0;j<6;j++){float age=(t*2+j/6f)%1f;float yy=dir==1?h*(1-age):dir==2?h*.5f+(j%2==0?1:-1)*age*h*.45f:h*age;ring(b,m,.40f+age*.40f,yy,t*2+j,40,.10f*(float)Math.sin(t*12+j),j%2==0?A:B,(int)(alpha*(1-age)),g);}
+   }
+   case 52 -> { // star dust with bounded geometry and little glints
+    for(int j=0;j<88;j++){double a=r.nextDouble()*Math.PI*2+t*4;float yy=mid+(r.nextFloat()-.5f)*1.1f;Vector3f v=polar(a,rad+r.nextFloat()*.38f,yy);float size=.009f+r.nextFloat()*.025f;int c=j%3==0?B:A;segment(b,m,new Vector3f(v).add(-size,0,0),new Vector3f(v).add(size,0,0),c,alpha,g);if(j%3==0)segment(b,m,new Vector3f(v).add(0,-size,0),new Vector3f(v).add(0,size,0),B,alpha,g);}
+   }
+   case 53 -> { // dark matter tendrils, violet contour
+    for(int j=0;j<8;j++)arcPath(b,m,rad,mid,t*3+j*.785,3.3f,.95f,.10f,j%3==0?B:A,alpha*2/3,g,24,.033f);
+    ring(b,m,.43f,mid,t*2,40,.10f,B,alpha/2,g);
+   }
+   case 54 -> { // magical costume ribbons, no default lightning
+    for(int j=0;j<5;j++){float yy=dir==2?h*.5f+(j%2==0?1:-1)*q*h*.43f:mid+(j-2)*.07f;arcPath(b,m,.36f+j*.025f,yy,t*8+j*1.26,5.1f,.32f,.04f,j%2==0?A:B,alpha,g,30,.013f);}
+    for(int j=0;j<18;j++){double a=r.nextDouble()*Math.PI*2+t*4;Vector3f v=polar(a,.43f+r.nextFloat()*.12f,mid+(r.nextFloat()-.5f)*.5f);shard(b,m,v,a,.013f,.024f,B,alpha/2,g);}
+   }
+   case 55 -> { // fluttering butterfly silhouettes, paired hinged wings
+    for(int j=0;j<14;j++){double a=j*Math.PI*2/14+t*3;float yy=mid+(float)Math.sin(j*1.8+t*7)*.30f;Vector3f v=polar(a,rad+.15f,yy);float flap=.025f+.065f*Math.abs((float)Math.sin(t*22+j));for(int sign=-1;sign<=1;sign+=2){Vector3f u=polar(a+sign*Math.PI/2,flap,0),tip=new Vector3f(v).add(u).add(0,.055f,.025f),low=new Vector3f(v).add(u).add(0,-.045f,.025f);quad(b,m,v,tip,new Vector3f(tip).add(0,-.035f,.018f),low,j%2==0?A:B,alpha/2);segment(b,m,v,tip,B,alpha,g);segment(b,m,v,low,A,alpha,g);}segment(b,m,new Vector3f(v).add(0,-.025f,0),new Vector3f(v).add(0,.03f,0),B,alpha,g);}
+   }
+   case 56,57 -> { // energy wings, feathers or horns
+    boolean dark=s==57;float open=env*(.7f+.3f*(float)Math.sin(Math.PI*q));
+    for(int side=-1;side<=1;side+=2)wing(b,m,h,open,side,dark,A,B,(int)(alpha*env),g);
+    if(!dark)ring(b,m,.31f,h*1.06f,t*2,40,0,B,(int)(alpha*env),g);
+    for(int j=0;j<4;j++)arcPath(b,m,.44f,mid,t*5+j*1.57,3.7f,.45f,.05f,j%2==0?A:B,alpha/2,g,20,.012f);
+   }
+   case 58 -> { // petals and final radial flower
+    for(int j=0;j<24;j++){double a=j*Math.PI*2/24+t*4;Vector3f v=polar(a,rad+.08f,mid+(r.nextFloat()-.5f)*.55f);petal(b,m,v,a,.026f,.08f,j%3==0?B:A,alpha/2,g);}
+    for(int j=0;j<8;j++){double a=j*Math.PI/4+t*2;petal(b,m,polar(a,.40f+pulse*.26f,mid),a,.08f,.18f,B,(int)(alpha*pulse),g);}
+   }
+   case 59 -> { // calligraphic ink strokes with branching capillaries
+    for(int j=0;j<8;j++){double a=j*Math.PI/4+t*3;arcPath(b,m,.43f,mid,a,2.7f,.82f,.075f,A,alpha*2/3,g,26,.026f);Vector3f v=polar(a+1.4,.46f,mid);segment(b,m,v,polar(a+1.8,.56f,mid+.17f),B,alpha/2,g);}
+   }
+   case 60 -> { // rotating mosaic panels
+    for(int j=0;j<28;j++){double a=j*Math.PI*2/14+t*.9;float yy=mid+(j<14?-.15f:.15f);Vector3f v=polar(a,rad,yy);float flip=.015f+.052f*Math.abs((float)Math.cos(t*9+j*.7));shard(b,m,v,a+t*5,flip,.06f,j%2==0?A:B,alpha,g);}
+   }
+   case 61 -> { // folding triangular origami sheets
+    for(int j=0;j<18;j++){double a=j*Math.PI/9+t*2;Vector3f v=polar(a,rad,mid+(r.nextFloat()-.5f)*.6f);float fold=(float)Math.sin(t*8+j)*.07f;Vector3f u=new Vector3f(v).add(polar(a+.8,.08f,fold)),w=new Vector3f(v).add(0,.12f,0),z=new Vector3f(v).add(polar(a-.8,.08f,-fold));quad(b,m,v,u,w,w,A,alpha/3);quad(b,m,v,w,z,z,B,alpha/3);segment(b,m,v,w,B,alpha,g);segment(b,m,u,w,A,alpha,g);segment(b,m,w,z,B,alpha,g);}
+   }
+   case 62 -> { // iridescent bubble shells, expanding and disappearing
+    for(int j=0;j<13;j++){float age=(t*1.8f+j/13f)%1f;double a=j*2.399+t*2;Vector3f v=polar(a,.43f+age*.35f,mid+(age-.5f)*.6f);int c=java.awt.Color.HSBtoRGB((j/13f+t*.3f)%1f,.45f,1f)&0xffffff;sphere(b,m,v,.035f+age*.09f,c,(int)(alpha*(1-age)/2),g,14);}
+   }
+   case 63 -> { // paint ribbons and coloured droplets
+    for(int j=0;j<7;j++)arcPath(b,m,.45f+j*.018f,mid,t*4+j*.9,4.6f,.63f,.12f,j%2==0?A:B,alpha,g,24,.028f);
+    for(int j=0;j<18;j++){double a=r.nextDouble()*Math.PI*2+t*3;box(b,m,polar(a,rad+r.nextFloat()*.18f,mid+(r.nextFloat()-.5f)*.55f),.015f+r.nextFloat()*.015f,j%2==0?A:B,alpha/3);}
+   }
+   case 64 -> { // articulated panels and toothed rings
+    for(int j=0;j<16;j++){double a=j*Math.PI/8+t*2;Vector3f v=polar(a,rad,mid+(j%2==0?.15f:-.15f));shard(b,m,v,a,.05f,.085f,j%3==0?B:A,alpha,g);segment(b,m,polar(a,.47f,mid),polar(a,.56f,mid),B,alpha,g);}
+    ring(b,m,.47f,mid,t*4,32,0,A,alpha,g);
+   }
+   case 65 -> { // converging alternate wireframe silhouettes
+    for(int j=0;j<5;j++){double a=j*Math.PI*2/5+t*.7;float distance=(.17f+.50f*(1-q))*env;echo(b,m,(float)Math.cos(a)*distance,(float)Math.sin(a)*distance,h,j%2==0?A:B,(int)(alpha*env/4),g);}
+    for(int j=0;j<3;j++)ring(b,m,.43f+pulse*.25f,mid+(j-1)*.14f,t*3+j,40,.09f,j%2==0?A:B,(int)(alpha*pulse),g);
+   }
+  }
+  // Center direction gets a pair of opposed finishing sweeps; other styles use their own motifs.
+  if(dir==2){float yy=q*h*.46f;ring(b,m,.43f,h*.5f+yy,t*2,24,0,B,alpha/4,g);ring(b,m,.43f,h*.5f-yy,-t*2,24,0,A,alpha/4,g);}
  }
  private static void line(VertexConsumer b,Matrix4f m,Vector3f a,Vector3f c,float w,int color,int alpha,int glow){
   Vector3f d=new Vector3f(c).sub(a);if(d.lengthSquared()<1e-8f)return;d.normalize();Vector3f side=new Vector3f(d).cross(0,1,0);if(side.lengthSquared()<1e-6f)side.set(1,0,0);side.normalize();Vector3f up=new Vector3f(d).cross(side).normalize();

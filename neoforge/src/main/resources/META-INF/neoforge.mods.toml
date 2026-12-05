@@ -3,7 +3,7 @@ loaderVersion="[4,)"
 license="All Rights Reserved"
 [[mods]]
 modId="traskin"
-version="1.0.6"
+version="1.0.7"
 displayName="TRASkin"
 [[mixins]]
 config="traskin.mixins.json"

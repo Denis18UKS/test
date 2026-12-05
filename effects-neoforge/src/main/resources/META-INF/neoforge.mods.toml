@@ -3,13 +3,13 @@ loaderVersion="[4,)"
 license="All Rights Reserved"
 [[mods]]
 modId="traskin_effects"
-version="1.2.1"
+version="1.3.0"
 displayName="TRASkin Effects"
 description="Optional client visual transformation editor"
 [[dependencies.traskin_effects]]
 modId="traskin"
 type="required"
-versionRange="[1.0.6,)"
+versionRange="[1.0.7,)"
 ordering="AFTER"
 side="CLIENT"
 [[dependencies.traskin_effects]]
