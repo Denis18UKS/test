@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "traskin_technology",
+  "version": "1.0.0",
+  "name": "TRASkin Technology",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "dev.traskin.technology.TechPlatform"
+    ],
+    "client": [
+      "dev.traskin.technology.TechClient"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "1.20.1",
+    "java": ">=17",
+    "fabric-api": "*",
+    "traskin": ">=1.0.7"
+  }
+}

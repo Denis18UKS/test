@@ -1,0 +1,19 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="traskin_technology"
+version="1.0.0"
+displayName="TRASkin Technology"
+[[dependencies.traskin_technology]]
+modId="traskin"
+type="required"
+versionRange="[1.0.7,)"
+ordering="AFTER"
+side="BOTH"
+[[dependencies.traskin_technology]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="BOTH"
