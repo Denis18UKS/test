@@ -10,9 +10,10 @@ import net.minecraft.resources.ResourceLocation;
 import org.lwjgl.glfw.GLFW;
 public final class EffectsMod implements ClientModInitializer {
  public void onInitializeClient(){
-  Bridge.init();
+  Bridge.init();ProfileClient.init();
   CoreShaderRegistrationCallback.EVENT.register(c->c.register(new ResourceLocation("traskin_effects","effects"),DefaultVertexFormat.NEW_ENTITY,s->Bridge.shader=s));
   KeyMapping key=KeyBindingHelper.registerKeyBinding(new KeyMapping("key.traskin_effects.open",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_F8,"key.categories.traskin_effects"));
-  ClientTickEvents.END_CLIENT_TICK.register(mc->{while(key.consumeClick())if(mc.screen==null&&mc.player!=null)mc.setScreen(new EffectScreen());});
+  KeyMapping profiles=KeyBindingHelper.registerKeyBinding(new KeyMapping("key.traskin_effects.profiles",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_F9,"key.categories.traskin_effects"));
+  ClientTickEvents.END_CLIENT_TICK.register(mc->{while(profiles.consumeClick())if(mc.screen==null&&mc.player!=null)Bridge.openProfiles.run();while(key.consumeClick())if(mc.screen==null&&mc.player!=null)mc.setScreen(new EffectScreen());});
  }
 }

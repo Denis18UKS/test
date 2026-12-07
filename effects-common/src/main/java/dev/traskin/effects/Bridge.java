@@ -6,6 +6,9 @@ final class Bridge {
  static ShaderInstance shader;
  static Settings previewProfile;
  static boolean ready;
+ static java.util.function.Function<Settings,Boolean> serverSave=s->false;
+ static java.util.function.BooleanSupplier serverConnected=()->false;
+ static Runnable openProfiles=()->{};
  private static Method preview,render,stop;
  static void init(){
   Settings.load();
@@ -15,10 +18,11 @@ final class Bridge {
    preview=api.getMethod("startPreview",byte[].class);render=api.getMethod("renderPreview",Runnable.class);stop=api.getMethod("stopPreview");ready=true;
   }catch(ReflectiveOperationException e){System.err.println("[TRASkin Effects] Base TRASkin 1.0.4+ required: "+e);}
  }
- static boolean preview(Settings a){
+ static boolean preview(Settings a){try{return previewSkin(a,demoSkin(a));}catch(Exception e){return false;}}
+ static boolean previewSkin(Settings a,byte[] png){
   if(!ready||shader==null)return false;
   previewProfile=a.copy();
-  try{return Boolean.TRUE.equals(preview.invoke(null,(Object)demoSkin(a)));}
+  try{return Boolean.TRUE.equals(preview.invoke(null,(Object)png));}
   catch(Exception e){System.err.println("[TRASkin Effects] Preview: "+e);return false;}
   finally{previewProfile=null;}
  }

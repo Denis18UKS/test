@@ -6,10 +6,13 @@ import net.minecraft.network.chat.Component;
 import java.util.function.*;
 final class EffectScreen extends Screen {
  private Settings draft=Settings.active.copy();
+ private Screen parent;
+ private java.util.function.Consumer<Settings> onSave;
  private EditBox primary,secondary;
  private int left,top,panel,w,previewX,previewW,previewH;
  private String status="";
  EffectScreen(){super(Component.literal("TRASkin — трансформации"));}
+ EffectScreen(Settings initial,Screen parent,java.util.function.Consumer<Settings> save){this();draft=initial.copy();this.parent=parent;onSave=save;}
  private Component txt(String s){return Component.literal(s);}
  @Override protected void init(){
   w=Math.min(360,width-12);left=(width-w)/2;top=Math.max(8,(height-226)/2);panel=Math.min(188,w*57/100);previewX=left+panel+8;previewW=w-panel-8;previewH=Math.max(70,Math.min(152,height-top-66));
@@ -24,7 +27,7 @@ final class EffectScreen extends Screen {
   secondary=new EditBox(font,x+half+4,y+9,half,18,txt("Второй цвет"));secondary.setMaxLength(7);secondary.setValue(hex(draft.secondary));secondary.setResponder(v->{if(valid(v))draft.secondary=parse(v);});addRenderableWidget(secondary);y+=31;
   addRenderableWidget(Button.builder(txt("Доп. молнии: "+(draft.lightning?"да":"нет")),b->{draft.lightning=!draft.lightning;b.setMessage(txt("Доп. молнии: "+(draft.lightning?"да":"нет")));}).bounds(x,y,panel,20).build());
   int bottom=Math.min(height-22,top+205);
-  addRenderableWidget(Button.builder(txt("Сохранить"),b->{if(!colors())return;try{Settings.save(draft);status="Сохранено";onClose();}catch(Exception e){status="Ошибка сохранения";}}).bounds(x,bottom,half,20).build());
+  addRenderableWidget(Button.builder(txt("Сохранить"),b->{if(!colors())return;try{if(onSave!=null)onSave.accept(draft.copy());else if(!Bridge.serverSave.apply(draft.copy()))Settings.save(draft);status="Сохранено";onClose();}catch(Exception e){status="Ошибка сохранения";}}).bounds(x,bottom,half,20).build());
   addRenderableWidget(Button.builder(txt("Отмена"),b->onClose()).bounds(x+half+4,bottom,half,20).build());
   addRenderableWidget(Button.builder(txt("Предпросмотр"),b->{if(colors())status=Bridge.preview(draft)?"Пробный костюм":"Нужен мир и загруженный шейдер";}).bounds(previewX,top+previewH+24,previewW,20).build());
  }
@@ -41,10 +44,11 @@ final class EffectScreen extends Screen {
   if(minecraft!=null&&minecraft.player!=null){
    Bridge.render(()->EffectPlatform.model(g,previewX,top+20,previewW,previewH,mx,my,minecraft.player));
   }else g.drawCenteredString(font,"Войдите в мир",previewX+previewW/2,top+40,0xffffff);
-  g.drawCenteredString(font,"Только ваш клиент",previewX+previewW/2,Math.min(height-11,top+previewH+48),0xbfcce0);
+  g.drawCenteredString(font,onSave!=null?"Эффект профиля":Bridge.serverConnected.getAsBoolean()?"Настройки сервера":"Только ваш клиент",previewX+previewW/2,Math.min(height-11,top+previewH+48),0xbfcce0);
   if(!status.isEmpty())g.drawCenteredString(font,status,width/2,Math.min(height-10,top+195),0xffdf83);
   super.render(g,mx,my,delta);
  }
+ @Override public void onClose(){if(parent!=null)minecraft.setScreen(parent);else super.onClose();}
  @Override public boolean isPauseScreen(){return false;}
  @Override public void removed(){Bridge.stop();super.removed();}
  private static final class Slider extends AbstractSliderButton {
