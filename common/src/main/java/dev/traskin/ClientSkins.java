@@ -14,15 +14,18 @@ public final class ClientSkins {
   SkinPacket packet; byte[] from; long start=System.nanoTime(); DynamicTexture atlas;
   ResourceLocation atlasId, finalId, previousId; RenderType type, handType; boolean failed; int last=-1; String previousModel="keep"; final float[] plane={0,1,0,0}, handPlane={0,-.5f,0,.75f}; float frameProgress; boolean handPass; boolean bodyPass;
   final int[] effect; final int visualDuration;
-  Entry(SkinPacket p,byte[] old){packet=p;from=old;effect=p.duration()>0?ClientEffects.snapshot():null;visualDuration=effect!=null&&effect[6]>0?effect[6]:p.duration();}
+  Entry(SkinPacket p,byte[] old){this(p,old,null,0,false);}
+  Entry(SkinPacket p,byte[] old,int[] server,long delay,boolean authoritative){packet=p;from=old;effect=p.duration()>0?(authoritative?ClientEffects.validated(server):ClientEffects.snapshot()):null;visualDuration=authoritative?p.duration():effect!=null&&effect[6]>0?effect[6]:p.duration();if(authoritative)start+=Math.max(-5000,Math.min(1000,delay))*1000000L;}
   int direction(){return effect!=null&&effect[5]>=0?effect[5]:packet.direction();}
-  float progress(){return visualDuration<=0?1:Math.min(1,(System.nanoTime()-start)/1000000f/visualDuration);}
+  float progress(){return visualDuration<=0?1:Math.max(0,Math.min(1,(System.nanoTime()-start)/1000000f/visualDuration));}
   void dispose(){var manager=Minecraft.getInstance().getTextureManager();if(atlasId!=null)manager.release(atlasId);if(finalId!=null)manager.release(finalId);if(previousId!=null)manager.release(previousId);}
  }
- public static void receive(SkinPacket p){
+ public static void receive(SkinPacket p){receive(p,null,0,false);}
+ public static void receiveProfile(SkinPacket p,int[] effect,long delay){receive(p,effect,delay,true);}
+ private static void receive(SkinPacket p,int[] effect,long delay,boolean authoritative){
   if(p.duration()<0||p.duration()>5000||p.png().length>65536)return;
   Entry old=skins.remove(p.player());byte[] previous=old==null?new byte[0]:old.packet.png();
-  Entry next=new Entry(p,previous);
+  Entry next=new Entry(p,previous,effect,delay,authoritative);
   if(old!=null){next.previousModel=old.packet.png().length==0?"keep":old.packet.model();old.dispose();}
   if(p.png().length==0&&p.duration()==0)return;
   skins.put(p.player(),next);

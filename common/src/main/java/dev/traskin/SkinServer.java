@@ -26,6 +26,16 @@ public final class SkinServer {
  private static final Map<UUID,Long> cooldown=new HashMap<>();
  private static final Map<String,byte[]> library=new TreeMap<>();
  private static BiConsumer<ServerPlayer,SkinPacket> sender;
+ private static java.util.function.Supplier<Collection<String>> profileNames=List::of;
+ private static java.util.function.BiFunction<String,ServerPlayer,String> profileSkin=(n,p)->null;
+ private static java.util.function.BiFunction<String,ServerPlayer,int[]> profileEffect=(n,p)->null;
+ public interface ProfileSender{void send(ServerPlayer viewer,SkinPacket data,int[] effect,long startAt);}
+ private static ProfileSender profileSender;
+ public static void installProfiles(java.util.function.Supplier<Collection<String>> names,java.util.function.BiFunction<String,ServerPlayer,String> skin,java.util.function.BiFunction<String,ServerPlayer,int[]> effect){profileNames=names;profileSkin=skin;profileEffect=effect;}
+ public static void profileTransport(ProfileSender s){profileSender=s;}
+ public static List<String> skinNames(){return List.copyOf(library.keySet());}
+ public static byte[] skinBytes(String name){byte[] b=library.get(name);return b==null?null:b.clone();}
+ private static boolean isProfile(String name){return name!=null&&!library.containsKey(name)&&profileNames.get().contains(name);}
  private static Config cfg=new Config();
  public static class Config { public int duration=1500; public float glow=.8f,electric=.85f,gold=.6f; public String direction="up"; public boolean soundEnabled=true; }
  public static void transport(BiConsumer<ServerPlayer,SkinPacket> s){ sender=s; }
@@ -73,17 +83,22 @@ public final class SkinServer {
  }
  public static void join(ServerPlayer player){assigned.forEach((id,name)->sender.accept(player,packet(id,name,0)));}
  private static int apply(CommandSourceStack src,Collection<ServerPlayer> targets,String skin,boolean reset){
-  int changed=0;long now=System.currentTimeMillis();
+  int changed=0;long now=System.currentTimeMillis();long startAt=now+350;boolean group=!reset&&isProfile(skin);
   for(ServerPlayer p:targets){
-   UUID id=p.getUUID(); String n=reset?null:skin;
+   UUID id=p.getUUID(); String n=reset?null:group?profileSkin.apply(skin,p):skin;
+   if(group&&n==null)continue;
    if(!reset&&!library.containsKey(n)){src.sendFailure(Component.literal("Missing skin: "+n));continue;}
    if(now<cooldown.getOrDefault(id,0L)){src.sendFailure(Component.literal("Transformation already active: "+p.getGameProfile().getName()));continue;}
    if(reset&&!assigned.containsKey(id))continue;
    if(!reset&&Objects.equals(assigned.get(id),n))continue;
    if(reset)assigned.remove(id);else assigned.put(id,n);
-   cooldown.put(id,now+duration());
-   SkinPacket data=packet(id,n,duration());
-   for(ServerPlayer viewer:src.getServer().getPlayerList().getPlayers())sender.accept(viewer,data);
+   int[] effect=profileEffect.apply(group?skin:null,p);int ms=duration();
+   if(effect!=null&&effect.length==8&&effect[6]>0)ms=Math.max(500,Math.min(5000,effect[6]));
+   cooldown.put(id,(effect==null?now:startAt)+ms);
+   SkinPacket data=packet(id,n,ms);
+   for(ServerPlayer viewer:src.getServer().getPlayerList().getPlayers()){
+    if(effect!=null&&effect.length==8&&profileSender!=null)profileSender.send(viewer,data,effect,startAt);else sender.accept(viewer,data);
+   }
    if(cfg.soundEnabled)p.level().playSound(null,p.getX(),p.getY(),p.getZ(),net.minecraft.sounds.SoundEvents.BEACON_ACTIVATE,net.minecraft.sounds.SoundSource.PLAYERS,.42f,1.35f);
    changed++;
   }
@@ -99,7 +114,7 @@ public final class SkinServer {
  }
  private static String requireSkin(com.mojang.brigadier.context.CommandContext<CommandSourceStack> c)throws CommandSyntaxException{
   String name=StringArgumentType.getString(c,"skin");
-  if(!library.containsKey(name)||RESERVED.contains(name))throw SKIN_NOT_FOUND.create(name);
+  if((!library.containsKey(name)&&!isProfile(name))||RESERVED.contains(name))throw SKIN_NOT_FOUND.create(name);
   return name;
  }
  public static void commands(CommandDispatcher<CommandSourceStack> d){
@@ -110,7 +125,7 @@ public final class SkinServer {
     .executes(c->apply(c.getSource(),self(c.getSource()),null,true))
     .then(Commands.argument("targets",EntityArgument.players()).executes(c->apply(c.getSource(),EntityArgument.getPlayers(c,"targets"),null,true))))
    .then(Commands.argument("skin",StringArgumentType.word())
-    .suggests((c,b)->SharedSuggestionProvider.suggest(library.keySet().stream().filter(n->!RESERVED.contains(n)),b))
+    .suggests((c,b)->SharedSuggestionProvider.suggest(java.util.stream.Stream.concat(library.keySet().stream(),profileNames.get().stream()).distinct().filter(n->!RESERVED.contains(n)),b))
     .executes(c->{String skin=requireSkin(c);return apply(c.getSource(),self(c.getSource()),skin,false);})
     .then(Commands.argument("targets",EntityArgument.players())
      .executes(c->{String skin=requireSkin(c);return apply(c.getSource(),EntityArgument.getPlayers(c,"targets"),skin,false);}))));
