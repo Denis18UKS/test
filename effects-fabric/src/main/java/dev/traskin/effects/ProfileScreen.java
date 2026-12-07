@@ -18,7 +18,7 @@ final class ProfileScreen extends Screen{
  private EditBox field(String value,int bx,int by,int bw,int max,java.util.function.Consumer<String> c){var b=new EditBox(font,bx,by,bw,20,Component.empty());b.setMaxLength(max);b.setValue(value);b.setResponder(c);addRenderableWidget(b);return b;}
  private void pick(String title,List<String> items,java.util.function.Consumer<String> choose){minecraft.setScreen(new ProfilePicker(this,title,items,choose));}
  private void select(String s){selected=s;player="";skin="";deleteArmed=false;}
- private void selectPlayer(String s){player=s;var b=binding();if(b!=null)skin=b.skin;}
+ private void selectPlayer(String s){player=s;var b=binding();skin=b==null?"":b.skin;}
  @Override protected void init(){
   w=Math.min(440,width-12);x=(width-w)/2;y=Math.max(5,(height-236)/2);panel=Math.min(264,w*65/100);px=x+panel+8;pw=w-panel-8;ph=Math.max(55,Math.min(126,height-y-95));
   int half=(panel-4)/2,small=(panel-8)/3;

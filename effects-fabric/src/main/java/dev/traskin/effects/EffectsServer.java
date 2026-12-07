@@ -37,9 +37,9 @@ public final class EffectsServer implements ModInitializer {
   });
  }
  @SuppressWarnings("unchecked") static List<String> skinNames(){try{return (List<String>)skins.invoke(null);}catch(Exception e){return List.of();}}
- static ProfileData.Binding binding(ProfileData.Profile pr,ServerPlayer p){if(pr==null)return null;String uuid=p.getUUID().toString();for(var b:pr.bindings.values())if(uuid.equals(b.uuid))return b;var b=pr.bindings.get(ProfileData.key(p.getGameProfile().getName()));return b!=null&&(b.uuid==null||b.uuid.isEmpty())?b:null;}
+ static ProfileData.Binding binding(ProfileData.Profile pr,ServerPlayer p){return ProfileData.findBinding(pr,p.getUUID().toString(),p.getGameProfile().getName());}
  static String resolveSkin(String profile,ServerPlayer p){var b=binding(data.profiles.get(profile),p);return b==null?null:b.skin;}
- static int[] resolveEffect(String profile,ServerPlayer p){var pr=profile==null?null:data.profiles.get(profile);if(pr!=null){var b=binding(pr,p);return ProfileData.clean(b!=null&&b.effect!=null?b.effect:pr.effect);}return ProfileData.clean(data.personalAllowed?data.personal.get(p.getUUID().toString()):null);}
+ static int[] resolveEffect(String profile,ServerPlayer p){var pr=profile==null?null:data.profiles.get(profile);if(pr!=null){var b=binding(pr,p);return ProfileData.clean(b!=null&&b.effect!=null?b.effect:pr.effect);}return ProfileData.clean((data.personalAllowed||p.hasPermissions(2))?data.personal.get(p.getUUID().toString()):null);}
  static void load(MinecraftServer s){data=new ProfileData.Store();revision=0;requests.clear();file=s.getWorldPath(LevelResource.ROOT).resolve("traskin-profiles.json");
   try{if(Files.isRegularFile(file)&&Files.size(file)<=1048576){var read=ProfileData.JSON.fromJson(Files.readString(file),ProfileData.Store.class);if(read!=null&&read.profiles!=null&&read.personal!=null)data=read;}}catch(Exception e){System.err.println("[TRASkin Profiles] "+e);}
   data.profiles.entrySet().removeIf(e->!ProfileData.name(e.getKey())||RESERVED.contains(e.getKey())||e.getValue()==null||e.getValue().bindings==null);for(var pr:data.profiles.values()){pr.effect=ProfileData.clean(pr.effect);pr.bindings.entrySet().removeIf(e->e.getValue()==null||!ProfileData.player(e.getValue().player)||!ProfileData.name(e.getValue().skin));}
@@ -72,7 +72,7 @@ public final class EffectsServer implements ModInitializer {
     case "permission" -> data.personalAllowed=q.enabled;
     default -> throw new IllegalArgumentException("Неизвестное действие");
    }
-   save();revision++;send(p,true,"Сохранено на сервере");
+   save();revision++;send(p,true,"Сохранено на сервере");if("permission".equals(q.action))for(ServerPlayer viewer:p.getServer().getPlayerList().getPlayers())if(viewer!=p)send(viewer,false,"Права на личные эффекты обновлены");
   }catch(Exception e){data=ProfileData.JSON.fromJson(before,ProfileData.Store.class);send(p,true,e instanceof IllegalArgumentException?e.getMessage():"Не удалось сохранить");}
  }
 }

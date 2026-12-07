@@ -12,6 +12,7 @@ final class ProfileData {
  static boolean name(String s){return s!=null&&s.matches("[A-Za-z0-9_-]{1,64}");}
  static boolean player(String s){return s!=null&&s.matches("[A-Za-z0-9_]{1,16}");}
  static String key(String s){return s.toLowerCase(Locale.ROOT);}
+ static Binding findBinding(Profile pr,String uuid,String username){if(pr==null)return null;for(var b:pr.bindings.values())if(uuid.equals(b.uuid))return b;var b=pr.bindings.get(key(username));return b!=null&&(b.uuid==null||b.uuid.isEmpty())?b:null;}
  static final class Binding {String player="",uuid="",skin="";int[] effect;}
  static final class Profile {int[] effect=DEFAULT.clone();Map<String,Binding> bindings=new TreeMap<>();}
  static final class Store {boolean personalAllowed=true;Map<String,Profile> profiles=new TreeMap<>();Map<String,int[]> personal=new TreeMap<>();}

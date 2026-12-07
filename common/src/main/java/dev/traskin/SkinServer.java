@@ -107,7 +107,7 @@ public final class SkinServer {
  private static final SimpleCommandExceptionType PLAYER_REQUIRED=new SimpleCommandExceptionType(Component.literal("TRASkin: specify a player or selector when executing from console."));
  private static final com.mojang.brigadier.exceptions.DynamicCommandExceptionType SKIN_NOT_FOUND=
   new com.mojang.brigadier.exceptions.DynamicCommandExceptionType(name->Component.literal("TRASkin: unknown skin: "+name));
- private static final Set<String> RESERVED=Set.of("reset","reload","list");
+ private static final Set<String> RESERVED=Set.of("reset","reload","list","profiles");
  private static List<ServerPlayer> self(CommandSourceStack src)throws CommandSyntaxException{
   if(!(src.getEntity() instanceof ServerPlayer player))throw PLAYER_REQUIRED.create();
   return List.of(player);

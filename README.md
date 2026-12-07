@@ -29,3 +29,6 @@ Client extension range 0–41 for Effects 1.2.0. Network protocol, server comman
 
 ## 1.0.7
 Client extension range 0–65 for Effects 1.3.0. Network packets, commands and server behavior unchanged.
+
+## Fabric 1.0.8
+Optional profile resolution for Effects 1.4.0; separate synchronized effect channel with legacy fallback. Existing skin files and assignments unchanged. NeoForge release remains 1.0.7.
