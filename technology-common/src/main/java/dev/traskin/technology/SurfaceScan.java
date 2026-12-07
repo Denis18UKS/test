@@ -15,7 +15,7 @@ public final class SurfaceScan {
  static ShaderInstance shader;
  private static final ThreadLocal<Frame> FRAME=new ThreadLocal<>();
  private static final ThreadLocal<ArmorView> ARMOR=new ThreadLocal<>();
- private record ArmorView(Player player,Station station,int side){}
+ private record ArmorView(Player player,Station station,int side,Object cosmeticHandler){}
  private static final VertexConsumer DISCARD=(VertexConsumer)java.lang.reflect.Proxy.newProxyInstance(VertexConsumer.class.getClassLoader(),new Class<?>[]{VertexConsumer.class},(proxy,method,args)->method.getReturnType()==VertexConsumer.class?proxy:null);
  private static final class Frame {
   final AbstractClientPlayer player;final Station station;final MultiBufferSource.BufferSource source;
@@ -37,7 +37,8 @@ public final class SurfaceScan {
  public static void begin(AbstractClientPlayer p,PoseStack pose,MultiBufferSource source,float delta,boolean hand){
   FRAME.remove();if(shader==null||!(source instanceof MultiBufferSource.BufferSource b))return;
   Station s=find(p);if(s==null)return;
-  float t=Math.max(0,Math.min(1,(p.level().getGameTime()+delta-s.start)/s.duration));
+  float work=s.kineticPower?s.work+Math.min(5,Math.max(0,p.level().getGameTime()+delta-s.workTick))*s.rate:p.level().getGameTime()+delta-s.start;
+  float t=Math.max(0,Math.min(1,work/s.duration));
   FRAME.set(new Frame(p,s,b,pose,t,hand));
  }
  public static void finish(){Frame f=FRAME.get();try{if(f!=null)flush(f,f.body);}finally{FRAME.remove();ARMOR.remove();}}
@@ -55,7 +56,7 @@ public final class SurfaceScan {
   flush(f,f.body);
   try{
    for(int side:f.station.equip()?new int[]{-1,1}:new int[]{0}){
-    Map<RenderType,RenderType> map=side<0?f.old:f.next;if(side!=0)ARMOR.set(new ArmorView(f.player,f.station,side));
+    Map<RenderType,RenderType> map=side<0?f.old:f.next;if(side!=0){var c=TechPlatform.cosmetics(f.player,true);ARMOR.set(new ArmorView(f.player,f.station,side,c==null?null:c.identity()));}
     MultiBufferSource wrapped=original->{if(original.format()!=DefaultVertexFormat.NEW_ENTITY)return DISCARD;
      return f.source.getBuffer(map.computeIfAbsent(original,x->new SurfaceType(x,f,side)));};
     try{draw.accept(wrapped);}finally{ARMOR.remove();flush(f,map);}
@@ -65,6 +66,10 @@ public final class SurfaceScan {
  public static ItemStack override(Player p,EquipmentSlot slot){
   ArmorView a=ARMOR.get();if(a==null||a.player()!=p)return null;
   for(int i=0;i<4;i++)if(Station.SLOTS[i]==slot)return a.station().renderGear.get(i+(a.side()>0?4:0));return null;
+ }
+ public static ItemStack overrideCosmetic(Object handler,int index){
+  ArmorView a=ARMOR.get();if(a==null||a.cosmeticHandler()!=handler||index<0||index>=4)return null;
+  return a.station().renderGear.get(3-index+(a.side()>0?4:0));
  }
  private static final class SurfaceType extends RenderType{
   SurfaceType(RenderType original,Frame f,int side){

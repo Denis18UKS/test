@@ -34,6 +34,12 @@ public final class TechPlatform{
  static final java.util.function.Supplier<Item> EQUIP_ITEM=ITEMS.register("equipment_scanner",()->new BlockItem(EQUIP.get(),new Item.Properties()));
  static final java.util.function.Supplier<BlockEntityType<ScannerEntity>> ENTITY=ENTITIES.register("station",()->BlockEntityType.Builder.of(ScannerEntity::new,SCAN.get(),EQUIP.get()).build(null));
  static final java.util.function.Supplier<MenuType<ReportMenu>> REPORT=MENUS.register("report",()->IMenuTypeExtension.create((id,inv,buf)->new ReportMenu(id,inv)));
+ static final java.util.function.Supplier<MenuType<SettingsMenu>> SETTINGS=MENUS.register("settings",()->IMenuTypeExtension.create((id,inv,buf)->new SettingsMenu(id,inv)));
+ static MenuType<SettingsMenu> settingsType(){return SETTINGS.get();}
+ static boolean cosmeticAvailable(){return OptionalCompat.cosmeticAvailable();}static boolean createAvailable(){return OptionalCompat.createAvailable();}
+ static CosmeticSlots cosmetics(net.minecraft.world.entity.player.Player p,boolean client){return OptionalCompat.cosmetics(p,client);}
+ static float rpm(Station s){return OptionalCompat.rpm(s);}
+ static ItemStack visible(net.minecraft.world.entity.player.Player p,int slot,ItemStack normal){var c=cosmetics(p,false);if(c==null)return normal;ItemStack st=c.get(slot);return c.hidden(slot)?ItemStack.EMPTY:st==null||st.isEmpty()?normal:st;}
  static Block equipment(){return EQUIP.get();}static BlockEntityType<ScannerEntity> entityType(){return ENTITY.get();}static MenuType<ReportMenu> reportType(){return REPORT.get();}
  static BlockBehaviour.Properties props(){return BlockBehaviour.Properties.of().strength(3f).sound(SoundType.METAL).noOcclusion().pushReaction(PushReaction.BLOCK).lightLevel(s->3);}
  public TechPlatform(IEventBus bus){
