@@ -36,6 +36,27 @@ public final class SkinServer {
  public static List<String> skinNames(){return List.copyOf(library.keySet());}
  public static byte[] skinBytes(String name){byte[] b=library.get(name);return b==null?null:b.clone();}
  private static boolean isProfile(String name){return name!=null&&!library.containsKey(name)&&profileNames.get().contains(name);}
+ private static final String EMBEDDED="/assets/traskin/traskins/";
+ private static boolean validSkin(byte[] bytes)throws IOException{
+  if(bytes.length>65536)return false;
+  try(ImageInputStream in=ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))){
+   if(in==null)return false;Iterator<ImageReader> it=ImageIO.getImageReaders(in);if(!it.hasNext())return false;
+   ImageReader reader=it.next();try{reader.setInput(in);return reader.getFormatName().equalsIgnoreCase("png")&&reader.getWidth(0)==64&&reader.getHeight(0)==64&&reader.read(0)!=null;}finally{reader.dispose();}
+  }
+ }
+ private static boolean loadEmbedded(){
+  try(InputStream index=SkinServer.class.getResourceAsStream(EMBEDDED+"index.txt")){
+   if(index==null)return false;
+   byte[] list=index.readNBytes(262145);if(list.length>262144)throw new IOException("Embedded index too large");
+   for(String n:new String(list,java.nio.charset.StandardCharsets.UTF_8).split("\\R")){
+    if(!n.matches("[A-Za-z0-9_-]{1,64}"))continue;
+    try(InputStream in=SkinServer.class.getResourceAsStream(EMBEDDED+n+".png")){
+     if(in==null)continue;byte[] image=in.readNBytes(65537);if(validSkin(image))library.put(n,image);
+    }catch(Exception e){System.err.println("[TRASkin] Invalid embedded skin "+n);}
+   }
+   return true;
+  }catch(IOException e){System.err.println("[TRASkin] embedded library: "+e);return true;}
+ }
  private static Config cfg=new Config();
  public static class Config { public int duration=1500; public float glow=.8f,electric=.85f,gold=.6f; public String direction="up"; public boolean soundEnabled=true; }
  public static void transport(BiConsumer<ServerPlayer,SkinPacket> s){ sender=s; }
@@ -44,10 +65,12 @@ public final class SkinServer {
  public static void reload(){
   library.clear();
   try {
-   Files.createDirectories(DIR); Files.createDirectories(CFG.getParent());
+   Files.createDirectories(CFG.getParent());
    if(Files.exists(CFG)){try(var r=Files.newBufferedReader(CFG)){Config c=GSON.fromJson(r,Config.class); if(c!=null)cfg=c;}}
    else Files.writeString(CFG,GSON.toJson(cfg));
   }catch(Exception e){System.err.println("[TRASkin] config: "+e);}
+  if(loadEmbedded())return;
+  try{Files.createDirectories(DIR);}catch(IOException e){System.err.println("[TRASkin] library: "+e);return;}
   try(var stream=Files.list(DIR)){
    stream.filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)).forEach(p->{
     String n=p.getFileName().toString();

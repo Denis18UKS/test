@@ -19,22 +19,30 @@ jobs:
           gradle-version: '8.8'
       - run: gradle --no-daemon -p fabric build
       - run: gradle --no-daemon -p effects-fabric build
+      - run: gradle --no-daemon -p importer-fabric build
       - run: |
-          mkdir -p output effects-output
+          mkdir -p output effects-output importer-output
           find fabric/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} output/ \;
           find effects-fabric/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} effects-output/ \;
-          zip -qr output/TRASkin-Fabric-1.0.8-Sources.zip fabric/src fabric/build.gradle fabric/settings.gradle common README.md .github/workflows/traskin-profiles.yml
+          zip -qr output/TRASkin-Fabric-1.0.9-Sources.zip fabric/src fabric/build.gradle fabric/settings.gradle common README.md .github/workflows/traskin-profiles.yml
           zip -qr effects-output/TRASkin-Effects-Fabric-1.4.0-Sources.zip effects-fabric/src effects-fabric/build.gradle effects-fabric/settings.gradle effects-common EFFECTS.md tools/check_effects_glsl.py tools/check_effect_catalog.py .github/workflows/traskin-profiles.yml
-          for f in output/* effects-output/*; do unzip -tq "$f"; done
+          find importer-fabric/build/libs -name '*.jar' ! -name '*-sources.jar' ! -name '*-dev.jar' -exec cp {} importer-output/ \;
+          zip -qr importer-output/TRASkin-Importer-1.0.0-Sources.zip importer-fabric/src importer-fabric/build.gradle importer-fabric/settings.gradle IMPORTER.md .github/workflows/traskin-profiles.yml
+          for f in output/* effects-output/* importer-output/*; do unzip -tq "$f"; done
       - uses: actions/upload-artifact@v4
         with:
-          name: TRASkin-Fabric-1.0.8
+          name: TRASkin-Fabric-1.0.9
           path: output/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: TRASkin-Effects-Fabric-1.4.0
           path: effects-output/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TRASkin-Importer-Fabric-1.0.0
+          path: importer-output/
           if-no-files-found: error
   shader-check:
     runs-on: ubuntu-latest
