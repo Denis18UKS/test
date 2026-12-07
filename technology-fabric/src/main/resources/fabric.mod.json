@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "traskin_technology",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "name": "TRASkin Technology",
   "environment": "*",
   "entrypoints": {
@@ -18,5 +18,8 @@
     "java": ">=17",
     "fabric-api": "*",
     "traskin": ">=1.0.7"
-  }
+  },
+  "mixins": [
+    "traskin_technology.mixins.json"
+  ]
 }

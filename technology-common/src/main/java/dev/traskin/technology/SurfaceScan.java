@@ -31,7 +31,7 @@ public final class SurfaceScan {
  }
  private static Station find(AbstractClientPlayer p){
   if(p.isInvisible()||p.isSpectator()||p.level()!=Minecraft.getInstance().level)return null;
-  BlockPos pos=BlockPos.containing(p.getX(),p.getY()-.26,p.getZ());
+  BlockPos pos=BlockPos.containing(p.getX(),p.getY()-.10,p.getZ());
   if(p.level().getBlockEntity(pos) instanceof Station s&&s.active&&p.getUUID().equals(s.subject))return s;return null;
  }
  public static void begin(AbstractClientPlayer p,PoseStack pose,MultiBufferSource source,float delta,boolean hand){
@@ -47,15 +47,15 @@ public final class SurfaceScan {
   return f.body.computeIfAbsent(original,x->new SurfaceType(x,f,0));
  }
  public static boolean armorActive(net.minecraft.world.entity.LivingEntity p,MultiBufferSource source){
-  Frame f=FRAME.get();return f!=null&&!f.hand&&f.player==p&&source==f.source&&f.station.equip()&&f.station.scanMask!=0&&ARMOR.get()==null;
+  Frame f=FRAME.get();return f!=null&&!f.hand&&f.player==p&&source==f.source&&(!f.station.equip()||f.station.scanMask!=0)&&ARMOR.get()==null;
  }
  public static void renderArmor(net.minecraft.world.entity.LivingEntity p,java.util.function.Consumer<MultiBufferSource> draw){
   Frame f=FRAME.get();if(f==null)return;
   // Flush the skin before layering armor. Every pass keeps the original texture/render state.
   flush(f,f.body);
   try{
-   for(int side:new int[]{-1,1}){
-    Map<RenderType,RenderType> map=side<0?f.old:f.next;ARMOR.set(new ArmorView(f.player,f.station,side));
+   for(int side:f.station.equip()?new int[]{-1,1}:new int[]{0}){
+    Map<RenderType,RenderType> map=side<0?f.old:f.next;if(side!=0)ARMOR.set(new ArmorView(f.player,f.station,side));
     MultiBufferSource wrapped=original->{if(original.format()!=DefaultVertexFormat.NEW_ENTITY)return DISCARD;
      return f.source.getBuffer(map.computeIfAbsent(original,x->new SurfaceType(x,f,side)));};
     try{draw.accept(wrapped);}finally{ARMOR.remove();flush(f,map);}
