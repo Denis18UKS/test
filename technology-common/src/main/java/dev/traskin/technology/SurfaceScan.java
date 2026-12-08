@@ -15,7 +15,7 @@ public final class SurfaceScan {
  static ShaderInstance shader;
  private static final ThreadLocal<Frame> FRAME=new ThreadLocal<>();
  private static final ThreadLocal<ArmorView> ARMOR=new ThreadLocal<>();
- private record ArmorView(Player player,Station station,int side,Object cosmeticHandler){}
+ private record ArmorView(Player player,Station station,int side){}
  private static final VertexConsumer DISCARD=(VertexConsumer)java.lang.reflect.Proxy.newProxyInstance(VertexConsumer.class.getClassLoader(),new Class<?>[]{VertexConsumer.class},(proxy,method,args)->method.getReturnType()==VertexConsumer.class?proxy:null);
  private static final class Frame {
   final AbstractClientPlayer player;final Station station;final MultiBufferSource.BufferSource source;
@@ -56,7 +56,7 @@ public final class SurfaceScan {
   flush(f,f.body);
   try{
    for(int side:f.station.equip()?new int[]{-1,1}:new int[]{0}){
-    Map<RenderType,RenderType> map=side<0?f.old:f.next;if(side!=0){var c=TechPlatform.cosmetics(f.player,true);ARMOR.set(new ArmorView(f.player,f.station,side,c==null?null:c.identity()));}
+    Map<RenderType,RenderType> map=side<0?f.old:f.next;if(side!=0)ARMOR.set(new ArmorView(f.player,f.station,side));
     MultiBufferSource wrapped=original->{if(original.format()!=DefaultVertexFormat.NEW_ENTITY)return DISCARD;
      return f.source.getBuffer(map.computeIfAbsent(original,x->new SurfaceType(x,f,side)));};
     try{draw.accept(wrapped);}finally{ARMOR.remove();flush(f,map);}
@@ -67,10 +67,7 @@ public final class SurfaceScan {
   ArmorView a=ARMOR.get();if(a==null||a.player()!=p)return null;
   for(int i=0;i<4;i++)if(Station.SLOTS[i]==slot)return a.station().renderGear.get(i+(a.side()>0?4:0));return null;
  }
- public static ItemStack overrideCosmetic(Object handler,int index){
-  ArmorView a=ARMOR.get();if(a==null||a.cosmeticHandler()!=handler||index<0||index>=4)return null;
-  return a.station().renderGear.get(3-index+(a.side()>0?4:0));
- }
+
  private static final class SurfaceType extends RenderType{
   SurfaceType(RenderType original,Frame f,int side){
    super("tratech_surface",original.format(),original.mode(),256,false,false,()->{

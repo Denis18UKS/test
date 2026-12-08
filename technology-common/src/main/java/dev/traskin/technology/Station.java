@@ -37,23 +37,23 @@ abstract class Station extends BlockEntity implements WorldlyContainer,MenuProvi
   var people=level.getEntitiesOfClass(ServerPlayer.class,new AABB(worldPosition.getX(),worldPosition.getY()+.20,worldPosition.getZ(),worldPosition.getX()+1,worldPosition.getY()+2.3,worldPosition.getZ()+1),this::standing);
   boolean power=level.hasNeighborSignal(worldPosition),rising=power&&!lastPower;lastPower=power;
   if(active){ServerPlayer p=people.stream().filter(a->a.getUUID().equals(subject)).findFirst().orElse(null);
-   if(p==null||people.size()!=1||p.containerMenu!=p.inventoryMenu){if(p!=null)message(p,"Сканирование прервано");finish(false);return;}
+   if(p==null||people.size()!=1||p.containerMenu!=p.inventoryMenu){finish(false);return;}
    float nextRate=powerRate();
    if(nextRate!=rate){rate=nextRate;workTick=level.getGameTime();sync();}
-   if(rate<=0){if(level.getGameTime()%20==0)message(p,"Ожидание вращения Create");return;}
+   if(rate<=0)return;
    work=Math.min(duration,work+rate);workTick=level.getGameTime();
    if(kineticPower&&level.getGameTime()%5==0)sync();
    long elapsed=(long)work;
-   if(elapsed>=duration){if(equip()){String result=exchange(p);message(p,result);finish(result.startsWith("Готово"));}else{finish(true);report(p);}return;}
-   if(elapsed%10==0)message(p,(equip()?"Экипировка: ":"Сканирование: ")+Math.min(99,elapsed*100/duration)+"%");return;
+   if(elapsed>=duration){if(equip()){String result=exchange(p);boolean ok=result.startsWith("Готово");if(!ok)message(p,result);finish(ok);}else finish(true);return;}
+   return;
   }
   if(people.isEmpty()){armed=true;return;}
   if(people.size()!=1||!armed||viewers>0||redstone&&!rising)return;
   ServerPlayer p=people.get(0);if(p.containerMenu!=p.inventoryMenu)return;
   if(equip()&&returnOwner!=null&&!p.getUUID().equals(returnOwner)){armed=false;message(p,"Станция хранит комплект другого игрока");return;}
-  if(powerRate()<=0){if(level.getGameTime()%20==0)message(p,"Нет вращения Create");return;}
+  if(powerRate()<=0)return;
   if(equip()){if(!cosmeticMode&&autoReverse)reverse=returnMask!=0&&p.getUUID().equals(returnOwner);String err=prepare(p);if(err!=null){armed=false;message(p,err);return;}}
-  armed=false;subject=p.getUUID();start=level.getGameTime();work=0;workTick=start;rate=powerRate();active=true;sync();sound(SoundEvents.BEACON_ACTIVATE,1.35f);message(p,equip()?"Станция экипировки запущена":"Цифровое сканирование запущено");
+  armed=false;subject=p.getUUID();start=level.getGameTime();work=0;workTick=start;rate=powerRate();active=true;sync();sound(SoundEvents.BEACON_ACTIVATE,1.35f);
  }
  private void finish(boolean ok){active=false;subject=null;start=0;scanMask=0;renderGear.clear();actualGear.clear();work=0;sync();sound(SoundEvents.BEACON_DEACTIVATE,ok?1.35f:.65f);}
  float powerRate(){if(!kineticPower)return 1;float rpm=TechPlatform.rpm(this);return rpm<=0?0:Math.min(4,Math.max(.125f,rpm/32f));}
@@ -87,7 +87,7 @@ abstract class Station extends BlockEntity implements WorldlyContainer,MenuProvi
  }
  private String prepareCosmetic(ServerPlayer p){
   if(returnMask!=0)return "Отмена: сначала верните комплект станции";
-  var c=TechPlatform.cosmetics(p,false);if(c==null)return "Cosmetic Armor Reworked недоступен";
+  var c=TechPlatform.cosmetics(p,false);if(c==null)return "Cosmetic Armor Reworked недоступен: /tratech status";
   scanMask=0;actualGear.clear();renderGear.clear();
   for(int i=0;i<4;i++){ItemStack real=p.getItemBySlot(SLOTS[i]),cos=c.get(i);if(cos==null)return "Ошибка чтения косметических слотов";
    if(!real.isEmpty()&&(real.getCount()!=1||TechPlatform.bound(real))||!cos.isEmpty()&&(cos.getCount()!=1||TechPlatform.bound(cos)||!TechPlatform.fits(p,cos,SLOTS[i])))return "Отмена: несовместимый или несъёмный предмет";
@@ -101,17 +101,9 @@ abstract class Station extends BlockEntity implements WorldlyContainer,MenuProvi
   var c=TechPlatform.cosmetics(p,false);if(c==null)return "Отмена: косметические слоты недоступны";
   for(int i=0;i<4;i++){ItemStack now=c.get(i);if(now==null||!ItemStack.matches(now,actualGear.get(i+4))||!ItemStack.matches(p.getItemBySlot(SLOTS[i]),actualGear.get(i)))return "Отмена: экипировка изменилась";}
   int changed=0;
-  try{for(int i=0;i<4;i++){if((scanMask&(1<<i))==0)continue;changed|=1<<i;c.set(i,actualGear.get(i).copy());p.setItemSlot(SLOTS[i],actualGear.get(i+4).copy());}}
+  try{for(int i=0;i<4;i++){if((scanMask&(1<<i))==0)continue;changed|=1<<i;c.set(i,actualGear.get(i).copy());if(!ItemStack.matches(c.get(i),actualGear.get(i)))throw new IllegalStateException("Cosmetic slot rejected write");p.setItemSlot(SLOTS[i],actualGear.get(i+4).copy());if(!ItemStack.matches(p.getItemBySlot(SLOTS[i]),actualGear.get(i+4)))throw new IllegalStateException("Armor slot rejected write");}}
   catch(RuntimeException ex){for(int i=0;i<4;i++)if((changed&(1<<i))!=0){try{c.set(i,actualGear.get(i+4).copy());p.setItemSlot(SLOTS[i],actualGear.get(i).copy());}catch(RuntimeException rollback){System.err.println("[TRASkin Technology] rollback failed: "+rollback);}}return "Ошибка обмена косметических слотов";}
   p.getInventory().setChanged();p.inventoryMenu.broadcastChanges();return "Готово: основная и косметическая броня поменялись местами";
- }
- void report(ServerPlayer p){
-  int[] data={(int)Math.ceil(p.getHealth()*10),(int)Math.ceil(p.getMaxHealth()*10),p.getFoodData().getFoodLevel(),p.getArmorValue(),p.getActiveEffects().size(),0};
-  for(int i=0;i<4;i++)if(!p.getItemBySlot(SLOTS[i]).isEmpty())data[5]|=1<<i;
-  p.openMenu(new SimpleMenuProvider((id,inv,pl)->new ReportMenu(id,inv,data),Component.literal("Результаты сканирования")));
-  String[] labels={"Шлем","Нагрудник","Поножи","Ботинки"};
-  for(int i=0;i<4;i++){ItemStack st=p.getItemBySlot(SLOTS[i]);p.sendSystemMessage(Component.literal(labels[i]+": ").append(st.isEmpty()?Component.literal("нет"):st.getHoverName()));}
-  for(var effect:p.getActiveEffects())p.sendSystemMessage(Component.literal("Эффект: ").append(Component.translatable(effect.getDescriptionId())).append(" "+(effect.getAmplifier()+1)));
  }
  void interact(ServerPlayer p,boolean sneak){
   if(active){message(p,"Станция занята");return;}
@@ -121,7 +113,7 @@ abstract class Station extends BlockEntity implements WorldlyContainer,MenuProvi
   p.openMenu(this);p.sendSystemMessage(Component.literal("1–4: защитное снаряжение. 5–8: снятые предметы. Сойдите и встаньте снова для возврата. Shift+ПКМ: настройки."));
  }
  void writeMeta(CompoundTag t){t.putInt("Duration",duration);t.putInt("Primary",primary);t.putInt("Secondary",secondary);t.putInt("Intensity",intensity);t.putBoolean("Redstone",redstone);t.putBoolean("Reverse",reverse);t.putBoolean("CosmeticMode",cosmeticMode);t.putBoolean("KineticPower",kineticPower);t.putBoolean("AutoReverse",autoReverse);}
- void readMeta(CompoundTag t){if(t.contains("Duration"))duration=Math.max(20,Math.min(600,t.getInt("Duration")));if(t.contains("Primary"))primary=t.getInt("Primary")&0xffffff;if(t.contains("Secondary"))secondary=t.getInt("Secondary")&0xffffff;if(t.contains("Intensity"))intensity=Math.max(0,Math.min(255,t.getInt("Intensity")));redstone=t.getBoolean("Redstone");reverse=t.getBoolean("Reverse");cosmeticMode=t.getBoolean("CosmeticMode")&&TechPlatform.cosmeticAvailable();kineticPower=t.getBoolean("KineticPower")&&TechPlatform.createAvailable();autoReverse=!t.contains("AutoReverse")||t.getBoolean("AutoReverse");}
+ void readMeta(CompoundTag t){if(t.contains("Duration"))duration=Math.max(20,Math.min(600,t.getInt("Duration")));if(t.contains("Primary"))primary=t.getInt("Primary")&0xffffff;if(t.contains("Secondary"))secondary=t.getInt("Secondary")&0xffffff;if(t.contains("Intensity"))intensity=Math.max(0,Math.min(255,t.getInt("Intensity")));redstone=t.getBoolean("Redstone");reverse=t.getBoolean("Reverse");cosmeticMode=t.getBoolean("CosmeticMode");kineticPower=t.getBoolean("KineticPower");autoReverse=!t.contains("AutoReverse")||t.getBoolean("AutoReverse");}
  void writePersistent(CompoundTag t){writeMeta(t);t.putInt("ReturnMask",returnMask);t.putInt("ReturnPresent",returnPresent);if(returnOwner!=null)t.putUUID("ReturnOwner",returnOwner);}
  void readPersistent(CompoundTag t){readMeta(t);returnMask=t.getInt("ReturnMask")&15;returnPresent=t.getInt("ReturnPresent")&15;returnOwner=t.hasUUID("ReturnOwner")?t.getUUID("ReturnOwner"):null;if(returnOwner==null)returnMask=0;active=false;subject=null;scanMask=0;renderGear.clear();actualGear.clear();armed=true;}
  CompoundTag visual(){CompoundTag t=new CompoundTag();t.putBoolean("VisualOnly",true);writeMeta(t);t.putBoolean("Active",active);t.putLong("Start",start);t.putInt("ScanMask",scanMask);t.putFloat("Work",work);t.putFloat("Rate",rate);t.putLong("WorkTick",workTick);if(subject!=null)t.putUUID("Subject",subject);return t;}

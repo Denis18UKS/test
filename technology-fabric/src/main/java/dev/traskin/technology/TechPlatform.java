@@ -32,6 +32,7 @@ public final class TechPlatform implements ModInitializer{
   CommandRegistrationCallback.EVENT.register((d,r,e)->TechCommands.register(d));
  }
  static MenuType<SettingsMenu> settingsType(){return SETTINGS;}
+ static String compatStatus(){return "Интеграции доступны только на NeoForge";}
  static boolean cosmeticAvailable(){return false;}static boolean createAvailable(){return false;}
  static CosmeticSlots cosmetics(net.minecraft.world.entity.player.Player p,boolean client){return null;}
  static float rpm(Station s){return 0;}

@@ -36,6 +36,7 @@ public final class TechPlatform{
  static final java.util.function.Supplier<MenuType<ReportMenu>> REPORT=MENUS.register("report",()->IMenuTypeExtension.create((id,inv,buf)->new ReportMenu(id,inv)));
  static final java.util.function.Supplier<MenuType<SettingsMenu>> SETTINGS=MENUS.register("settings",()->IMenuTypeExtension.create((id,inv,buf)->new SettingsMenu(id,inv)));
  static MenuType<SettingsMenu> settingsType(){return SETTINGS.get();}
+ static String compatStatus(){return OptionalCompat.status();}
  static boolean cosmeticAvailable(){return OptionalCompat.cosmeticAvailable();}static boolean createAvailable(){return OptionalCompat.createAvailable();}
  static CosmeticSlots cosmetics(net.minecraft.world.entity.player.Player p,boolean client){return OptionalCompat.cosmetics(p,client);}
  static float rpm(Station s){return OptionalCompat.rpm(s);}
