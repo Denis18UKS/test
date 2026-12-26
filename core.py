@@ -32,7 +32,11 @@ def safe_rel(s):
     return '/'.join(parts)
 def game_rel(s):
     s=safe_rel(s)
-    if not s.lower().startswith('mods/') or s.split('/')[0] != 'mods': raise ValueError(f'Разрешены только пути внутри mods/: {s}')
+    parts=s.split('/')
+    if len(parts)<2 or parts[0].startswith('.') or parts[0].casefold() in ('steam','steamapps','windows','system32','_internal'):
+        raise ValueError(f'Недопустимый путь мода: {s}')
+    if parts[0]!='mods' and Path(s).suffix.lower() in ('.exe','.dll','.bat','.cmd','.ps1','.msi','.sys','.com','.scr','.lnk'):
+        raise ValueError(f'Исполняемый файл вне mods/: {s}')
     return s
 def target(root, rel):
     p=root / safe_rel(rel)
@@ -213,6 +217,12 @@ def archive_files(path):
 
 def prepare(path, mapping=None, folder=''):
     files=archive_files(path); mapped={}; auto={}; loose=[]; extras=[]; mapping=mapping or {}
+    roots={'mods'}
+    for src,data in files.items():
+        if src.split('/')[-1].lower()=='override.cfg':
+            for k,v in entries(data).items():
+                if not v.lstrip('*').startswith('res://'): raise ValueError(f'Некорректный autoload: {k}={v}')
+                roots.add(game_rel(v.lstrip('*')[6:]).split('/')[0])
     for src,data in files.items():
         parts=src.split('/'); low=[p.lower() for p in parts]
         if parts[-1].lower()=='override.cfg':
@@ -224,6 +234,9 @@ def prepare(path, mapping=None, folder=''):
             dst=mapping[src].strip()
             if not dst: continue
             dst=game_rel(dst)
+        elif any(part in roots for part in parts[:-1]):
+            at=next(i for i,part in enumerate(parts[:-1]) if part in roots)
+            dst='/'.join(parts[at:])
         elif 'mods' in low and low.index('mods')<len(parts)-1:
             dst='mods/'+'/'.join(parts[low.index('mods')+1:])
         elif parts[-1].lower()=='modloader.gd': dst='mods/modloader.gd'
@@ -235,7 +248,7 @@ def prepare(path, mapping=None, folder=''):
         mapped[dst]=data
     if 'mods/modloader.gd' in mapped and not any(v.lstrip('*')=='res://mods/modloader.gd' for v in auto.values()): auto['ModLoader']='*res://mods/modloader.gd'
     for k,v in auto.items():
-        if not isinstance(v,str) or not v.lstrip('*').startswith('res://mods/'): raise ValueError(f'Autoload вне mods/: {k}={v}')
+        if not isinstance(v,str) or not v.lstrip('*').startswith('res://'): raise ValueError(f'Некорректный autoload: {k}={v}')
         game_rel(v.lstrip('*')[6:])
     return mapped,auto,loose,extras
 
@@ -303,16 +316,25 @@ class Manager:
             for path in ('mods/modloader.gd','mods/ModLoader/loader.gd'):
                 if not exists(path): raise ValueError('Отсутствует загрузчик: '+path)
             # Legacy scans every direct mods/<folder>/mod.gd. Do not start it twice.
+            duplicate=[]
             for key,val in actual.items():
                 rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
                 if re.fullmatch(r'mods/[^/]+/mod\.gd',rel) and exists(rel):
-                    raise ValueError(f'Риск двойного запуска: {key} и старый загрузчик используют {rel}. Установка отменена.')
+                    duplicate.append(f'{key}: {rel}')
             folders={r.split('/')[1] for r in writes if r.startswith('mods/') and r.count('/')>=2}
             mod_dir=self.game/'mods'
             if mod_dir.is_dir(): folders.update(x.name for x in mod_dir.iterdir() if x.is_dir() and not x.is_symlink())
             for folder in folders:
-                if exists(f'mods/{folder}/mod.gd') and exists(f'mods/{folder}/mod.json'):
-                    raise ValueError(f'Риск двойного запуска: {folder} содержит mod.gd и mod.json. Установка отменена до проверки совместимости.')
+                legacy=f'mods/{folder}/mod.gd'; manifest=f'mods/{folder}/mod.json'
+                if exists(legacy) and exists(manifest):
+                    data=self.blob(writes[manifest]) if manifest in writes else read(target(self.game,manifest))
+                    try:
+                        meta=json.loads(data)
+                        for entry in meta.get('autoloads',[]):
+                            if isinstance(entry,dict) and str(entry.get('path','')).lstrip('*')==f'res://{legacy}': duplicate.append(f'{folder}: {legacy}')
+                    except (ValueError,TypeError,AttributeError):
+                        duplicate.append(f'{folder}: манифест не читается')
+            if duplicate and not allow: raise ValueError('Риск двойного запуска: '+', '.join(sorted(set(duplicate)))+'. Подтвердите установку только если доверяете совместимости.')
         for key,val in entries(merged).items():
             rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
             if rel in writes and writes[rel] is None: raise ValueError(f'Файл используется существующей записью {key}: {rel}')
@@ -381,20 +403,28 @@ class Manager:
         self.apply(s,('Включён: ' if enabled else 'Отключён: ')+s['mods'][mid]['name'],allow)
     def remove(self,mid,allow=False):
         s=self.clone(); name=s['mods'].pop(mid)['name']; s['active']=[x for x in s['active'] if x!=mid]
-        for c in s['collections'].values(): c['mods']=[x for x in c['mods'] if x!=mid]
+        for c in s['collections'].values():
+            c['mods']=[x for x in c['mods'] if x!=mid]
+            if 'active' in c: c['active']=[x for x in c['active'] if x!=mid]
         self.apply(s,'Удалён: '+name,allow)
     def save_collection(self,name,description,ids):
-        s=self.clone(); cid=uuid.uuid4().hex; s['collections'][cid]={'name':name.strip() or 'Коллекция','description':description,'mods':[x for x in dict.fromkeys(ids) if x in s['mods']]}; self.save(s); return cid
+        s=self.clone(); cid=uuid.uuid4().hex; s['collections'][cid]={'name':name.strip() or 'Коллекция','description':description,'version':'1.0','mods':[x for x in dict.fromkeys(ids) if x in s['mods']],'active':[x for x in s['active'] if x in ids]}; self.save(s); return cid
     def activate(self,cid,allow=False):
-        s=self.clone(); c=s['collections'][cid]; s['active']=list(c['mods']); self.apply(s,'Коллекция: '+c['name'],allow)
-    def export(self,cid,path):
-        c=self.state['collections'][cid]; mods={x:self.state['mods'][x] for x in c['mods']}; hashes={h for m in mods.values() for h in m['files'].values()}; manifest={'format':1,'collection':c,'mods':mods}
+        s=self.clone(); c=s['collections'][cid]; s['active']=list(c.get('active',c['mods'])); self.apply(s,'Коллекция: '+c['name'],allow)
+    def export(self,cid,path,setup=None):
+        c=self.state['collections'][cid]; mods={x:self.state['mods'][x] for x in c['mods']}; hashes={h for m in mods.values() for h in m['files'].values()}; modern=Path(path).suffix.lower()=='.spmm'
+        manifest={'format':2 if modern else 1,'collection':c,'mods':mods}
+        if modern and setup is not None:
+            setup=Path(setup).read_bytes(); manifest['setup_sha256']=sha(setup)
+        else: setup=None
         with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
             z.writestr('manifest.json',jbytes(manifest))
-            for h in hashes: z.writestr('blobs/'+h,self.blob(h))
+            for h in sorted(hashes): z.writestr('blobs/'+h,self.blob(h))
+            if setup is not None: z.writestr('manager/SPModManager-Setup.exe',setup)
     def import_collection(self,path,allow=False):
         data=archive_files(path); m=json.loads(data['manifest.json']);
-        if m.get('format')!=1: raise ValueError('Неизвестный формат коллекции')
+        if m.get('format') not in (1,2): raise ValueError('Неизвестный формат коллекции')
+        if 'setup_sha256' in m and sha(data.get('manager/SPModManager-Setup.exe',b''))!=m['setup_sha256']: raise ValueError('Повреждён установщик менеджера')
         s=self.clone(); ids={}
         for oldid,mod in m['mods'].items():
             files={}; auto=mod['autoload'];
@@ -402,9 +432,11 @@ class Manager:
                 rel=game_rel(rel)
                 if not re.fullmatch('[a-f0-9]{64}',h) or sha(data['blobs/'+h])!=h: raise ValueError('Повреждённая коллекция')
                 files[rel]=self.put(data['blobs/'+h])
-            for k,v in auto.items(): game_rel(v.lstrip('*')[6:]) if v.lstrip('*').startswith('res://mods/') else (_ for _ in ()).throw(ValueError('Неверный autoload'))
+            for k,v in auto.items(): game_rel(v.lstrip('*')[6:]) if v.lstrip('*').startswith('res://') else (_ for _ in ()).throw(ValueError('Неверный autoload'))
             mid=next((k for k,v in s['mods'].items() if v['name'].casefold()==str(mod['name']).casefold()),uuid.uuid4().hex); ids[oldid]=mid; s['mods'][mid]={'name':str(mod['name']),'source':'Коллекция','files':files,'autoload':auto}
-        c=m['collection']; cid=uuid.uuid4().hex; s['collections'][cid]={'name':str(c['name']),'description':str(c.get('description','')),'mods':[ids[x] for x in c['mods']]}; s['active']=list(s['collections'][cid]['mods']); self.apply(s,'Импорт: '+str(c['name']),allow)
+        c=m['collection']; cid=uuid.uuid4().hex; chosen=[ids[x] for x in c['mods']]; active=[ids[x] for x in c.get('active',c['mods'])]
+        if not set(active)<=set(chosen): raise ValueError('Некорректный состав коллекции')
+        s['collections'][cid]={'name':str(c['name']),'description':str(c.get('description','')),'version':str(c.get('version','1.0')),'mods':chosen,'active':active}; s['active']=active; self.apply(s,'Импорт: '+str(c['name']),allow)
     def backups(self): return sorted((self.work/'backups').glob('*.json'),reverse=True)
     def restore(self,name):
         if not re.fullmatch(r'[\w-]+\.json',name) or not self.backups() or self.backups()[0].name!=name: raise ValueError('Можно откатить только последнюю операцию')
@@ -418,6 +450,6 @@ class Manager:
         cfg=read(target(self.game,'override.cfg')); err=None
         try: autoload=entries(cfg)
         except Exception as e: autoload={}; err=str(e)
-        managed={p.split('/')[1].casefold() for m in self.state['mods'].values() for p in m['files']}; directory=self.game/'mods'
+        managed={p.split('/')[1].casefold() for m in self.state['mods'].values() for p in m['files'] if p.startswith('mods/')}; directory=self.game/'mods'
         external=[p.name for p in directory.iterdir() if p.name.casefold() not in managed] if directory.is_dir() else []
         return {'game':str(self.game),'mods':[{'id':k,'name':v['name'],'source':v['source'],'count':len(v['files']),'files':list(v['files']),'autoload':v['autoload'],'enabled':k in self.state['active']} for k,v in self.state['mods'].items()], 'collections':[{'id':k,**v} for k,v in self.state['collections'].items()], 'external':external,'backups':[x.name for x in self.backups()],'log':self.state['log'][::-1],'autoload':autoload,'cfg_error':err}
