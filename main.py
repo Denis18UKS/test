@@ -1,9 +1,10 @@
 from pathlib import Path
-import os, sys, json, re, threading, subprocess
+import os, sys, json, re, threading, subprocess, tempfile
 from functools import wraps
 import webview
 from webview.dom import DOMEventHandler
 from core import Manager, prepare, archive_files
+from bundle import make_bundle
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
 HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPModManager'
 
@@ -56,10 +57,10 @@ class Api:
         return self.m.status()
     @guarded
     def choose_archives(self):
-        return list(self.window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('Архивы и коллекции (*.zip;*.rar;*.7z;*.spcollection)','Все файлы (*.*)')) or [])
+        return list(self.window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('Архивы и коллекции (*.zip;*.rar;*.7z;*.spcollection;*.spmm)','Все файлы (*.*)')) or [])
     @guarded
     def inspect(self,path):
-        if str(path).lower().endswith('.spcollection'): return {'collection':True,'path':path,'name':Path(path).stem}
+        if str(path).lower().endswith(('.spcollection','.spmm')): return {'collection':True,'path':path,'name':Path(path).stem}
         files,auto,loose,extras=prepare(path); self.m.require(); existing=[]
         for rel,data in files.items():
             p=self.m.game/rel
@@ -78,12 +79,23 @@ class Api:
     @guarded
     def activate(self,cid,allow): self.m.activate(cid,allow); return self.m.status()
     @guarded
-    def export_collection(self,cid):
-        p=self.window.create_file_dialog(webview.FileDialog.SAVE,save_filename='collection.spcollection',file_types=('Коллекция (*.spcollection)',))
+    def startup_collection(self):
+        return next((str(Path(x).resolve()) for x in sys.argv[1:] if x.lower().endswith(('.spmm','.spcollection')) and Path(x).is_file()),None)
+    @guarded
+    def export_collection(self,cid,mode='spmm'):
+        extension='.exe' if mode=='exe' else '.spmm'
+        p=self.window.create_file_dialog(webview.FileDialog.SAVE,save_filename='collection'+extension,file_types=(('Самоустановка (*.exe)' if mode=='exe' else 'Коллекция (*.spmm)'),))
         if not p: return None
         p=p[0] if isinstance(p,(tuple,list)) else p
-        if not p.lower().endswith('.spcollection'): p+='.spcollection'
-        self.m.export(cid,p); return p
+        if not p.lower().endswith(extension): p+=extension
+        setup=Path(sys.executable).parent/'SPModManager-Setup.exe'
+        if not setup.is_file(): setup=None
+        if mode=='exe':
+            if setup is None: raise ValueError('Для EXE-коллекции установите менеджер через полный установщик.')
+            with tempfile.TemporaryDirectory() as d:
+                pack=Path(d)/'collection.spmm'; self.m.export(cid,pack,setup); make_bundle(BASE/'CollectionBootstrap.exe',pack,p)
+        else: self.m.export(cid,p,setup)
+        return p
     @guarded
     def import_collection(self,p,allow): self.m.import_collection(p,allow); return self.m.status()
     @guarded
