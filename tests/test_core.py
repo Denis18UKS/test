@@ -17,7 +17,7 @@ class TestManager(unittest.TestCase):
     def test_merge_and_toggle(self):
         mid=self.manager.install(self.mod()); new=self.cfg.read_bytes(); self.assertIn(b'A="*res://mods/A/mod.gd"\r\n',new); self.assertIn(b'[rendering]\r\nquality=2\r\n',new); self.manager.toggle(mid,False); self.assertEqual(self.cfg.read_bytes(),self.orig); self.assertFalse((self.game/'mods/A/mod.gd').exists()); self.manager.toggle(mid,True); self.manager.remove(mid); self.assertEqual(self.cfg.read_bytes(),self.orig)
     def test_loader_preserved(self):
-        p=self.game/'mods/modloader.gd'; p.write_bytes(b'working'); mid=self.manager.install(self.mod(extra={'mods/modloader.gd':'different'})); self.assertEqual(p.read_bytes(),b'working'); self.manager.toggle(mid,False); self.assertEqual(p.read_bytes(),b'working')
+        p=self.game/'mods/modloader.gd'; p.write_bytes(b'working'); mid=self.manager.install(self.mod(extra={'mods/modloader.gd':'different'}),allow=True); self.assertEqual(p.read_bytes(),b'working'); self.manager.toggle(mid,False); self.assertEqual(p.read_bytes(),b'working')
     def test_conflict_requires_confirmation(self):
         p=self.game/'mods/A/mod.gd'; p.parent.mkdir(); p.write_bytes(b'old'); a=self.mod();
         with self.assertRaisesRegex(ValueError,'Конфликт файлов'): self.manager.install(a)
