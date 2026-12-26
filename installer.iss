@@ -1,7 +1,7 @@
 [Setup]
 AppId={{483C3D7C-0F63-4B01-91C9-6437FA1D2294}
 AppName=Standard Procedures Mod Manager
-AppVersion=0.1.0
+AppVersion=0.1.1
 DefaultDirName={localappdata}\Programs\SPModManager
 DefaultGroupName=SP Mod Manager
 PrivilegesRequired=lowest
