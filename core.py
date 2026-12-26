@@ -215,8 +215,35 @@ def archive_files(path):
     if not out: raise ValueError('Архив пуст')
     return out
 
+def shared_config(raw):
+    """Only treat missing entries as optional when the config explicitly says so."""
+    text,_=cfg_decode(raw)
+    comments=' '.join(x.lstrip(';# ').casefold() for x in text.splitlines() if x.lstrip().startswith((';','#')))
+    return 'same file comes with all of them' in comments and 'a line for a mod that you do not have does nothing' in comments
+
+# Recognize the supplied legacy loader exactly (line endings/BOM are irrelevant).
+LEGACY_SCRIPT_SHA='3f8d7e63dcdc5447e62293746e93260240dc0f786ae63584b089c71f24d32156'
+LEGACY_ANCHOR=b'\t\t# res:// falls back to the game folder for files that aren\'t in the .pck\n'
+LEGACY_GUARD=b'\t\t# SPMM: skip scripts already registered as standalone autoloads.\n\t\tvar spmm_path := "res://mods/%s/mod.gd" % folder\n\t\tvar spmm_registered := false\n\t\tfor spmm_prop in ProjectSettings.get_property_list():\n\t\t\tvar spmm_key := String(spmm_prop["name"])\n\t\t\tif spmm_key.begins_with("autoload/") and String(ProjectSettings.get_setting(spmm_key)).trim_prefix("*") == spmm_path:\n\t\t\t\tspmm_registered = true\n\t\t\t\tbreak\n\t\tif spmm_registered:\n\t\t\tcontinue\n'
+
+def legacy_original(data):
+    if data is None: return None
+    nl=b'\r\n' if b'\r\n' in data else b'\n'
+    guard=LEGACY_GUARD.replace(b'\n',nl)
+    candidate=data.replace(guard,b'',1)
+    try: normalized=candidate.decode('utf-8-sig').replace('\r\n','\n').rstrip('\n').encode()
+    except UnicodeError: return None
+    return candidate if sha(normalized)==LEGACY_SCRIPT_SHA else None
+
+def guarded_legacy(data):
+    original=legacy_original(data)
+    if original is None: return None
+    nl=b'\r\n' if b'\r\n' in original else b'\n'
+    anchor=LEGACY_ANCHOR.replace(b'\n',nl)
+    return original.replace(anchor,LEGACY_GUARD.replace(b'\n',nl)+anchor,1)
+
 def prepare(path, mapping=None, folder=''):
-    files=archive_files(path); mapped={}; auto={}; loose=[]; extras=[]; mapping=mapping or {}
+    files=archive_files(path); mapped={}; auto={}; loose=[]; extras=[]; mapping=mapping or {}; optional=set(); required=set()
     roots={'mods'}
     for src,data in files.items():
         if src.split('/')[-1].lower()=='override.cfg':
@@ -229,6 +256,7 @@ def prepare(path, mapping=None, folder=''):
             for k,v in entries(data).items():
                 if k in auto and auto[k]!=v: raise ValueError(f'Разные значения {k} в архиве')
                 auto[k]=v
+                (optional if shared_config(data) else required).add(k)
             continue
         if src in mapping:
             dst=mapping[src].strip()
@@ -246,6 +274,10 @@ def prepare(path, mapping=None, folder=''):
         dst=game_rel(dst)
         if dst.casefold() in {k.casefold() for k in mapped}: raise ValueError(f'Дублирующийся целевой путь {dst}')
         mapped[dst]=data
+    for k in sorted(optional-required):
+        rel=game_rel(auto[k].lstrip('*')[6:])
+        if rel not in mapped:
+            extras.append(f'Не относится к архиву: {k} = {auto.pop(k)}')
     if 'mods/modloader.gd' in mapped and not any(v.lstrip('*')=='res://mods/modloader.gd' for v in auto.values()): auto['ModLoader']='*res://mods/modloader.gd'
     for k,v in auto.items():
         if not isinstance(v,str) or not v.lstrip('*').startswith('res://'): raise ValueError(f'Некорректный autoload: {k}={v}')
@@ -253,19 +285,25 @@ def prepare(path, mapping=None, folder=''):
     return mapped,auto,loose,extras
 
 class Manager:
-    def __init__(self,home):
-        self.home=Path(home); self.home.mkdir(parents=True,exist_ok=True); self.settings=self.home/'settings.json'; self.game=None
-        if self.settings.exists():
+    def __init__(self,home,autoload=True):
+        self.home=Path(home); self.home.mkdir(parents=True,exist_ok=True); self.settings=self.home/'settings.json'; self.game=None; self.startup_error=None
+        if autoload and self.settings.exists():
             try:
                 p=Path(json.loads(self.settings.read_text('utf-8'))['game']); self.set_game(p) if p.is_dir() else None
-            except Exception: pass
+            except Exception as e:
+                self.game=None; self.startup_error=str(e)
     def set_game(self,p):
         p=Path(p).resolve()
         if not p.is_dir() or not (any(x.suffix.lower()=='.pck' for x in p.iterdir() if x.is_file()) or any('standard' in x.name.lower() and x.suffix.lower()=='.exe' for x in p.iterdir())): raise ValueError('Выберите корневую папку игры (EXE или PCK)')
-        self.game=p; self.work=self.home/'games'/sha(str(p).casefold().encode())[:20]; self.work.mkdir(parents=True,exist_ok=True)
-        self.statefile=self.work/'state.json'; self.blobs=self.work/'blobs'; self.blobs.mkdir(exist_ok=True)
-        self.state=json.loads(self.statefile.read_text('utf-8')) if self.statefile.exists() else {'mods':{},'active':[],'baseline':{},'owned':{},'applied':{},'collections':{},'log':[]}
-        atomic(self.settings,jbytes({'game':str(p)})); self.recover()
+        self.game=p
+        try:
+            self.work=self.home/'games'/sha(str(p).casefold().encode())[:20]; self.work.mkdir(parents=True,exist_ok=True)
+            self.statefile=self.work/'state.json'; self.blobs=self.work/'blobs'; self.blobs.mkdir(exist_ok=True)
+            self.state=json.loads(self.statefile.read_text('utf-8')) if self.statefile.exists() else {'mods':{},'active':[],'baseline':{},'owned':{},'applied':{},'collections':{},'log':[]}
+            self.recover()
+            atomic(self.settings,jbytes({'game':str(p)})); self.startup_error=None
+        except Exception as e:
+            self.game=None; self.startup_error=str(e); raise
     def require(self):
         if self.game is None: raise ValueError('Сначала выберите папку игры')
     def put(self,b):
@@ -293,7 +331,9 @@ class Manager:
             pairs.extend(m['autoload'].items())
         cfg=target(self.game,'override.cfg'); raw=read(cfg)
         working,desired,ownership=compatible_autoloads(raw,pairs,{**old['owned'],**(adopt_owned or {})})
-        affected=set(old['applied'])|set(layers); before={}; writes={}
+        tracked=set(layers); affected=set(old['applied'])|tracked; before={}; writes={}
+        legacy_rel='mods/modloader.gd'
+        if LEGACY_LOADER in entries(raw).values() and target(self.game,legacy_rel).is_file(): affected.add(legacy_rel)
         if len({r.casefold() for r in affected}) != len(affected): raise ValueError('Конфликт регистра путей')
         for rel in sorted(affected):
             p=target(self.game,rel); current=self.put(read(p)); before[rel]=current
@@ -309,11 +349,13 @@ class Manager:
             if (h is None) or (h=='not-managed' and not target(self.game,rel).is_file()): raise ValueError(f'Отсутствует зависимость autoload {k}: {rel}')
         merged,s['owned']=merge_cfg(working,desired,ownership); before['override.cfg']=self.put(raw)
         actual=entries(merged)
-        if actual.get('ModLoader')==MODERN_LOADER and actual.get(LOADER_ALIAS)==LEGACY_LOADER:
-            merged=prioritize_modern(merged)
+        modern_live=actual.get('ModLoader')==MODERN_LOADER
+        legacy_live=LEGACY_LOADER in actual.values()
+        if modern_live and legacy_live: merged=prioritize_modern(merged)
+        if legacy_live:
             def exists(rel):
                 return writes[rel] is not None if rel in writes else target(self.game,rel).is_file()
-            for path in ('mods/modloader.gd','mods/ModLoader/loader.gd'):
+            for path in (('mods/modloader.gd','mods/ModLoader/loader.gd') if modern_live else ('mods/modloader.gd',)):
                 if not exists(path): raise ValueError('Отсутствует загрузчик: '+path)
             # Legacy scans every direct mods/<folder>/mod.gd. Do not start it twice.
             duplicate=[]
@@ -321,9 +363,17 @@ class Manager:
                 rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
                 if re.fullmatch(r'mods/[^/]+/mod\.gd',rel) and exists(rel):
                     duplicate.append(f'{key}: {rel}')
-            folders={r.split('/')[1] for r in writes if r.startswith('mods/') and r.count('/')>=2}
+            # For the known legacy loader, preserve the original in the transaction and skip explicit autoloads.
+            direct_paths={val.lstrip('*')[6:] for val in actual.values() if val.lstrip('*').startswith('res://')}
+            if duplicate:
+                data=self.blob(writes[legacy_rel]) if legacy_rel in writes else read(target(self.game,legacy_rel))
+                patched=guarded_legacy(data)
+                if patched is not None:
+                    writes[legacy_rel]=self.put(patched); tracked.add(legacy_rel); duplicate=[]
+            else: patched=None
+            folders={r.split('/')[1] for r in writes if r.startswith('mods/') and r.count('/')>=2} if modern_live else set()
             mod_dir=self.game/'mods'
-            if mod_dir.is_dir(): folders.update(x.name for x in mod_dir.iterdir() if x.is_dir() and not x.is_symlink())
+            if modern_live and mod_dir.is_dir(): folders.update(x.name for x in mod_dir.iterdir() if x.is_dir() and not x.is_symlink())
             for folder in folders:
                 legacy=f'mods/{folder}/mod.gd'; manifest=f'mods/{folder}/mod.json'
                 if exists(legacy) and exists(manifest):
@@ -331,7 +381,7 @@ class Manager:
                     try:
                         meta=json.loads(data)
                         for entry in meta.get('autoloads',[]):
-                            if isinstance(entry,dict) and str(entry.get('path','')).lstrip('*')==f'res://{legacy}': duplicate.append(f'{folder}: {legacy}')
+                            if isinstance(entry,dict) and str(entry.get('path','')).lstrip('*')==f'res://{legacy}' and not (patched is not None and legacy in direct_paths): duplicate.append(f'{folder}: {legacy}')
                     except (ValueError,TypeError,AttributeError):
                         duplicate.append(f'{folder}: манифест не читается')
             if duplicate and not allow: raise ValueError('Риск двойного запуска: '+', '.join(sorted(set(duplicate)))+'. Подтвердите установку только если доверяете совместимости.')
@@ -339,14 +389,14 @@ class Manager:
             rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
             if rel in writes and writes[rel] is None: raise ValueError(f'Файл используется существующей записью {key}: {rel}')
         if raw is not None or merged: writes['override.cfg']=self.put(merged)
-        s['applied']={rel:writes[rel] for rel in layers}; s['baseline']={rel:s['baseline'][rel] for rel in layers}
+        s['applied']={rel:writes[rel] for rel in tracked}; s['baseline']={rel:s['baseline'][rel] for rel in tracked}
         s['log']=(s['log']+[{'time':time.strftime('%Y-%m-%d %H:%M:%S'),'action':action}])[-200:]
         journal=self.work/'pending.json'; backup=self.work/'backups'/f'{datetime.now().strftime("%Y%m%d-%H%M%S-%f")}-{uuid.uuid4().hex[:6]}.json'
         atomic(backup,jbytes({'before':before,'old':old})); atomic(journal,jbytes({'before':before,'old':old}))
         try:
             for rel,h in writes.items():
                 p=target(self.game,rel)
-                if read(p)!=self.blob(h): atomic(p,self.blob(h))
+                if before[rel]!=h: atomic(p,self.blob(h))
                 if h is None and rel.startswith('mods/'):
                     d=p.parent
                     while d!=self.game/'mods':
@@ -368,7 +418,7 @@ class Manager:
             current=entries(read(self.game/'override.cfg'))
             for k,v in current.items():
                 if v.lstrip('*')=='res://mods/modloader.gd':
-                    files['mods/modloader.gd']=read(target(self.game,'mods/modloader.gd')); auto[k]=v
+                    data=read(target(self.game,'mods/modloader.gd')); files['mods/modloader.gd']=legacy_original(data) or data; auto[k]=v
         s=self.clone(); name=name.strip() or Path(path).stem; mid=next((k for k,v in s['mods'].items() if v['name'].casefold()==name.casefold()),uuid.uuid4().hex)
         s['mods'][mid]={'name':name,'source':Path(path).name,'files':{k:self.put(v) for k,v in files.items()},'autoload':auto}
         if mid not in s['active']: s['active'].append(mid)
@@ -391,7 +441,7 @@ class Manager:
                 auto[k]=v; s['owned'][k]=v
         loader=self.game/'mods/modloader.gd'
         if loader.is_file() and any(v.lstrip('*')=='res://mods/modloader.gd' for v in current.values()):
-            files['mods/modloader.gd']=self.put(read(target(self.game,'mods/modloader.gd')))
+            data=read(target(self.game,'mods/modloader.gd')); files['mods/modloader.gd']=self.put(legacy_original(data) or data)
             for k,v in current.items():
                 if v.lstrip('*')=='res://mods/modloader.gd': auto[k]=v
         s['mods'][mid]={'name':name,'source':'Импорт с диска','files':files,'autoload':auto}; s['active'].append(mid)
@@ -446,7 +496,7 @@ class Manager:
             self.save(b['old']); j.unlink(); (self.work/'backups'/name).unlink()
         except Exception: self.recover(); raise
     def status(self):
-        if not self.game: return {'game':None,'mods':[],'collections':[],'external':[],'backups':[],'log':[]}
+        if not self.game: return {'game':None,'mods':[],'collections':[],'external':[],'backups':[],'log':[],'startup_error':self.startup_error}
         cfg=read(target(self.game,'override.cfg')); err=None
         try: autoload=entries(cfg)
         except Exception as e: autoload={}; err=str(e)
