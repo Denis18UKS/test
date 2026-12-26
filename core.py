@@ -1,0 +1,333 @@
+"""Local mod manager. Never executes mod code; game does so when launched."""
+from __future__ import annotations
+import hashlib, json, os, re, shutil, stat, subprocess, tempfile, time, uuid, zipfile
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from collections import defaultdict
+MAX_BYTES = 2 * 1024**3
+MAX_FILES = 20000
+SECTION = re.compile(r'^\s*\[([^]]+)\]\s*(?:[;#].*)?$')
+ENTRY = re.compile(r'^\s*([\w.\-]+)\s*=\s*(.*?)\s*$')
+AUTO = re.compile(r'^"(\*?res://[^"\r\n]+)"\s*(?:[;#].*)?$')
+RESERVED = {'CON','PRN','AUX','NUL',*(f'COM{i}' for i in range(1,10)),*(f'LPT{i}' for i in range(1,10))}
+
+def sha(data): return hashlib.sha256(data).hexdigest()
+def read(p): return p.read_bytes() if p.is_file() else None
+def atomic(p, data):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if data is None:
+        p.unlink(missing_ok=True); return
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix='.spmm-')
+    try:
+        with os.fdopen(fd,'wb') as f: f.write(data); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp,p)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+def jbytes(v): return json.dumps(v,ensure_ascii=False,indent=2).encode('utf-8')
+def safe_rel(s):
+    s=str(s).replace('\\','/').rstrip('/')
+    parts=s.split('/')
+    if not s or any(not x or x in ('.','..') or x[-1:] in (' ','.') or re.search(r'[<>:"|?*\x00-\x1f]',x) or x.split('.')[0].upper() in RESERVED for x in parts):
+        raise ValueError(f'Небезопасный путь: {s}')
+    return '/'.join(parts)
+def game_rel(s):
+    s=safe_rel(s)
+    if not s.lower().startswith('mods/') or s.split('/')[0] != 'mods': raise ValueError(f'Разрешены только пути внутри mods/: {s}')
+    return s
+def target(root, rel):
+    p=root / safe_rel(rel)
+    if not p.resolve().is_relative_to(root.resolve()): raise ValueError(f'Путь вне игры: {rel}')
+    for q in [p,*p.parents]:
+        if q == root: break
+        if q.is_symlink() or (hasattr(q,'is_junction') and q.is_junction()): raise ValueError(f'Ссылка в пути: {q}')
+    if p.exists() and not p.is_file(): raise ValueError(f'Ожидался файл: {p}')
+    return p
+
+def cfg_decode(raw):
+    raw=raw or b''; bom=raw.startswith(b'\xef\xbb\xbf')
+    return raw.decode('utf-8-sig'),bom
+
+def entries(raw):
+    txt,_=cfg_decode(raw); sec=''; out={}
+    for line in txt.splitlines():
+        s=SECTION.match(line)
+        if s: sec=s[1].lower(); continue
+        m=ENTRY.match(line) if sec=='autoload' else None
+        if m:
+            if m[1] in out: raise ValueError(f'Дублирующийся ключ в [autoload]: {m[1]}')
+            v=AUTO.match(m[2]); out[m[1]]=v[1] if v else m[2]
+    return out
+
+def merge_cfg(raw, desired, owned):
+    """Only remove exact manager-owned entries; preserve all other bytes/lines."""
+    txt,bom=cfg_decode(raw); nl='\r\n' if '\r\n' in txt else '\n'; lines=txt.splitlines(keepends=True)
+    current=entries(raw); sec=''; new=[]
+    for line in lines:
+        s=SECTION.match(line.rstrip('\r\n'))
+        if s: sec=s[1].lower()
+        m=ENTRY.match(line.rstrip('\r\n')) if sec=='autoload' else None
+        if m and m[1] in owned and current.get(m[1])==owned[m[1]] and m[1] not in desired: continue
+        new.append(line)
+    current=entries(''.join(new).encode()); add={}; next_owned={}
+    for k,v in desired.items():
+        if not re.fullmatch(r'[\w.\-]+',k) or not AUTO.fullmatch(json.dumps(v,ensure_ascii=False)): raise ValueError(f'Некорректный autoload: {k}')
+        if k in current:
+            if current[k]!=v: raise ValueError(f'Конфликт autoload {k}: {current[k]} / {v}. Исходная запись сохранена.')
+            if owned.get(k)==v: next_owned[k]=v
+        else: add[k]=v; next_owned[k]=v
+    if add:
+        at=None; section_count=0
+        for i,line in enumerate(new):
+            s=SECTION.match(line.rstrip('\r\n'))
+            if s and s[1].lower()=='autoload': section_count+=1; at=i+1
+            elif s and at is not None: break
+            elif at is not None: at=i+1
+        if at is None:
+            if new and not new[-1].endswith(('\n','\r')): new[-1]+=nl
+            if new and new[-1].strip(): new.append(nl)
+            new.append('[autoload]'+nl); at=len(new)
+        if at and not new[at-1].endswith(('\n','\r')): new[at-1]+=nl
+        new[at:at]=[f'{k}="{v}"{nl}' for k,v in add.items()]
+    result=''.join(new).encode('utf-8'); return (b'\xef\xbb\xbf'+result if bom else result),next_owned
+
+def sevenzip():
+    import sys
+    base=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
+    candidates=[base/'tools'/'7z.exe',Path(os.environ.get('ProgramFiles','C:/Program Files'))/'7-Zip'/'7z.exe']
+    return next((str(x) for x in candidates if x.is_file()),None) or shutil.which('7z') or shutil.which('7zz')
+
+def archive_files(path):
+    """Read each archive member independently, never extract untrusted paths directly."""
+    path=Path(path); out={}; keys=set(); total=0
+    def add(name,data):
+        nonlocal total
+        name=safe_rel(name); key=name.casefold()
+        if key in keys: raise ValueError(f'Дубликат пути: {name}')
+        keys.add(key); total+=len(data)
+        if len(keys)>MAX_FILES or total>MAX_BYTES: raise ValueError('Превышен лимит архива (2 ГБ / 20 000 файлов)')
+        out[name]=data
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as z:
+            members=z.infolist()
+            if len(members)>MAX_FILES or sum(x.file_size for x in members)>MAX_BYTES: raise ValueError('Слишком большой архив')
+            for i in members:
+                safe_rel(i.filename)
+                if stat.S_ISLNK(i.external_attr>>16) or i.flag_bits&1: raise ValueError('Ссылки и зашифрованные архивы не поддерживаются')
+                if not i.is_dir(): add(i.filename,z.read(i))
+    else:
+        exe=sevenzip()
+        if not exe: raise ValueError('Для RAR/7z нужен 7-Zip. Установите 7-Zip или соберите приложение с ним.')
+        flags={'creationflags':getattr(subprocess,'CREATE_NO_WINDOW',0)}
+        cmd=[exe,'l','-slt','-sccUTF-8','-p-','--',str(path)]
+        listing=subprocess.run(cmd,capture_output=True,timeout=60,**flags)
+        if listing.returncode: raise ValueError('7-Zip не смог прочитать архив')
+        chunks=listing.stdout.decode('utf-8',errors='strict').split('----------',1)
+        if len(chunks)!=2: raise ValueError('Не удалось разобрать список 7-Zip')
+        records=[]
+        for block in re.split(r'\r?\n\s*\r?\n',chunks[1].strip()):
+            info=dict(x.split(' = ',1) for x in block.splitlines() if ' = ' in x)
+            if 'Path' not in info: continue
+            name=safe_rel(info['Path']); attr=info.get('Attributes','')
+            if any(k in info for k in ('Symbolic Link','Hard Link','Alternate Stream')) or re.search(r'(^|\s)l[rwx-]{9}',attr) or info.get('Encrypted')=='+': raise ValueError('Неподдерживаемая ссылка или шифрование')
+            if info.get('Folder')=='+' or attr.startswith('D'): continue
+            size=int(info.get('Size','0')); records.append((name,info['Path'],size))
+        if len(records)>MAX_FILES or sum(r[2] for r in records)>MAX_BYTES: raise ValueError('Слишком большой архив')
+        for name,original,size in records:
+            r=subprocess.run([exe,'x','-so','-spd','-p-','--',str(path),original],capture_output=True,timeout=180,**flags)
+            if r.returncode or len(r.stdout)!=size: raise ValueError(f'Не удалось извлечь {name}')
+            add(name,r.stdout)
+    if not out: raise ValueError('Архив пуст')
+    return out
+
+def prepare(path, mapping=None, folder=''):
+    files=archive_files(path); mapped={}; auto={}; loose=[]; extras=[]; mapping=mapping or {}
+    for src,data in files.items():
+        parts=src.split('/'); low=[p.lower() for p in parts]
+        if parts[-1].lower()=='override.cfg':
+            for k,v in entries(data).items():
+                if k in auto and auto[k]!=v: raise ValueError(f'Разные значения {k} в архиве')
+                auto[k]=v
+            continue
+        if src in mapping:
+            dst=mapping[src].strip()
+            if not dst: continue
+            dst=game_rel(dst)
+        elif 'mods' in low and low.index('mods')<len(parts)-1:
+            dst='mods/'+'/'.join(parts[low.index('mods')+1:])
+        elif parts[-1].lower()=='modloader.gd': dst='mods/modloader.gd'
+        elif parts[-1].lower().endswith(('.txt','.md','.pdf','.url')) or low[0]=='__macosx': extras.append(src); continue
+        elif folder: dst='mods/'+safe_rel(folder)+'/'+src
+        else: loose.append(src); continue
+        dst=game_rel(dst)
+        if dst.casefold() in {k.casefold() for k in mapped}: raise ValueError(f'Дублирующийся целевой путь {dst}')
+        mapped[dst]=data
+    if 'mods/modloader.gd' in mapped and not any(v.lstrip('*')=='res://mods/modloader.gd' for v in auto.values()): auto['ModLoader']='*res://mods/modloader.gd'
+    for k,v in auto.items():
+        if not isinstance(v,str) or not v.lstrip('*').startswith('res://mods/'): raise ValueError(f'Autoload вне mods/: {k}={v}')
+        game_rel(v.lstrip('*')[6:])
+    return mapped,auto,loose,extras
+
+class Manager:
+    def __init__(self,home):
+        self.home=Path(home); self.home.mkdir(parents=True,exist_ok=True); self.settings=self.home/'settings.json'; self.game=None
+        if self.settings.exists():
+            try:
+                p=Path(json.loads(self.settings.read_text('utf-8'))['game']); self.set_game(p) if p.is_dir() else None
+            except Exception: pass
+    def set_game(self,p):
+        p=Path(p).resolve()
+        if not p.is_dir() or not (any(x.suffix.lower()=='.pck' for x in p.iterdir() if x.is_file()) or any('standard' in x.name.lower() and x.suffix.lower()=='.exe' for x in p.iterdir())): raise ValueError('Выберите корневую папку игры (EXE или PCK)')
+        self.game=p; self.work=self.home/'games'/sha(str(p).casefold().encode())[:20]; self.work.mkdir(parents=True,exist_ok=True)
+        self.statefile=self.work/'state.json'; self.blobs=self.work/'blobs'; self.blobs.mkdir(exist_ok=True)
+        self.state=json.loads(self.statefile.read_text('utf-8')) if self.statefile.exists() else {'mods':{},'active':[],'baseline':{},'owned':{},'applied':{},'collections':{},'log':[]}
+        atomic(self.settings,jbytes({'game':str(p)})); self.recover()
+    def require(self):
+        if self.game is None: raise ValueError('Сначала выберите папку игры')
+    def put(self,b):
+        if b is None: return None
+        h=sha(b); p=self.blobs/h
+        if not p.exists(): atomic(p,b)
+        return h
+    def blob(self,h): return None if h is None else (self.blobs/h).read_bytes()
+    def clone(self): return json.loads(json.dumps(self.state))
+    def save(self,s): atomic(self.statefile,jbytes(s)); self.state=s
+    def recover(self):
+        journal=self.work/'pending.json'
+        if journal.exists():
+            j=json.loads(journal.read_text('utf-8'))
+            for rel,h in j['before'].items(): atomic(target(self.game,rel),self.blob(h))
+            self.save(j['old']); journal.unlink()
+    def apply(self,s,action,allow=False,adopt_owned=None):
+        self.require(); old=self.state; layers={}; desired={}; conflicts=[]
+        for mid in s['active']:
+            m=s['mods'][mid]
+            for rel,h in m['files'].items():
+                if rel in layers and layers[rel]!=h: conflicts.append(rel)
+                if rel=='mods/modloader.gd' and rel in layers: continue
+                layers[rel]=h
+            for k,v in m['autoload'].items():
+                if k in desired and desired[k]!=v: raise ValueError(f'Несовместимые autoload: {k}')
+                desired[k]=v
+        affected=set(old['applied'])|set(layers); before={}; writes={}
+        if len({r.casefold() for r in affected}) != len(affected): raise ValueError('Конфликт регистра путей')
+        for rel in sorted(affected):
+            p=target(self.game,rel); current=self.put(read(p)); before[rel]=current
+            if rel in old['applied'] and current!=old['applied'][rel]: raise ValueError(f'Файл изменён вне менеджера: {rel}. Сделайте копию и восстановите ожидаемую версию.')
+            if rel not in s['baseline']: s['baseline'][rel]=current
+            base=s['baseline'][rel]; wanted=layers.get(rel,base)
+            if rel=='mods/modloader.gd' and base is not None: wanted=base
+            elif rel in layers and base is not None and base!=wanted: conflicts.append(rel)
+            writes[rel]=wanted
+        if conflicts and not allow: raise ValueError('Конфликт файлов; требуется явное подтверждение: '+', '.join(sorted(set(conflicts))))
+        for k,v in desired.items():
+            rel=game_rel(v.lstrip('*')[6:]); h=writes.get(rel,'not-managed')
+            if (h is None) or (h=='not-managed' and not target(self.game,rel).is_file()): raise ValueError(f'Отсутствует зависимость autoload {k}: {rel}')
+        cfg=target(self.game,'override.cfg'); raw=read(cfg); merged,s['owned']=merge_cfg(raw,desired,{**old['owned'],**(adopt_owned or {})}); before['override.cfg']=self.put(raw)
+        for key,val in entries(merged).items():
+            rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
+            if rel in writes and writes[rel] is None: raise ValueError(f'Файл используется существующей записью {key}: {rel}')
+        if raw is not None or merged: writes['override.cfg']=self.put(merged)
+        s['applied']={rel:writes[rel] for rel in layers}; s['baseline']={rel:s['baseline'][rel] for rel in layers}
+        s['log']=(s['log']+[{'time':time.strftime('%Y-%m-%d %H:%M:%S'),'action':action}])[-200:]
+        journal=self.work/'pending.json'; backup=self.work/'backups'/f'{datetime.now().strftime("%Y%m%d-%H%M%S-%f")}-{uuid.uuid4().hex[:6]}.json'
+        atomic(backup,jbytes({'before':before,'old':old})); atomic(journal,jbytes({'before':before,'old':old}))
+        try:
+            for rel,h in writes.items():
+                p=target(self.game,rel)
+                if read(p)!=self.blob(h): atomic(p,self.blob(h))
+                if h is None and rel.startswith('mods/'):
+                    d=p.parent
+                    while d!=self.game/'mods':
+                        try: d.rmdir()
+                        except OSError: break
+                        d=d.parent
+            self.save(s); journal.unlink()
+        except Exception:
+            self.recover(); raise
+    def install(self,path,name='',mapping=None,folder='',allow=False):
+        self.require(); files,auto,loose,_=prepare(path,mapping,folder)
+        if loose: raise ValueError('Назначьте целевые пути: '+', '.join(loose))
+        if not files: raise ValueError('Нет файлов мода')
+        # A patch replacing another mod's script is not a standalone dependency.
+        if mapping and any(str(v).replace('\\','/').lower()=='mods/n0l1kcustomization/mod.gd' for v in mapping.values()) and not target(self.game,'mods/n0l1kCustomization/mod.gd').is_file():
+            raise ValueError('Сначала установите n0l1kCustomization: архив содержит замену его mod.gd, а не весь мод.')
+        loader=self.game/'mods/modloader.gd'
+        if loader.is_file() and ('mods/modloader.gd' in files or not auto):
+            current=entries(read(self.game/'override.cfg'))
+            for k,v in current.items():
+                if v.lstrip('*')=='res://mods/modloader.gd':
+                    files['mods/modloader.gd']=read(target(self.game,'mods/modloader.gd')); auto[k]=v
+        s=self.clone(); name=name.strip() or Path(path).stem; mid=next((k for k,v in s['mods'].items() if v['name'].casefold()==name.casefold()),uuid.uuid4().hex)
+        s['mods'][mid]={'name':name,'source':Path(path).name,'files':{k:self.put(v) for k,v in files.items()},'autoload':auto}
+        if mid not in s['active']: s['active'].append(mid)
+        self.apply(s,'Установка: '+name,allow); return mid
+    def adopt(self,name):
+        self.require(); name=safe_rel(name)
+        if '/' in name or name.casefold()=='modloader.gd': raise ValueError('Общий загрузчик нельзя импортировать отдельно')
+        p=self.game/'mods'/name
+        if p.is_symlink() or not p.exists(): raise ValueError('Мод не найден')
+        candidates=[p] if p.is_file() else [x for x in p.rglob('*') if x.is_file()]
+        if not candidates or len(candidates)>MAX_FILES or sum(x.stat().st_size for x in candidates)>MAX_BYTES: raise ValueError('Пустой или слишком большой мод')
+        s=self.clone(); files={}; auto={}; mid=uuid.uuid4().hex
+        for f in candidates:
+            rel=game_rel(f.relative_to(self.game).as_posix()); h=self.put(read(target(self.game,rel)))
+            if rel in s['applied']: raise ValueError(f'Файл уже управляется: {rel}')
+            files[rel]=h; s['baseline'][rel]=None
+        current=entries(read(self.game/'override.cfg'))
+        for k,v in current.items():
+            if v.lstrip('*').startswith('res://') and v.lstrip('*')[6:] in files:
+                auto[k]=v; s['owned'][k]=v
+        loader=self.game/'mods/modloader.gd'
+        if loader.is_file() and any(v.lstrip('*')=='res://mods/modloader.gd' for v in current.values()):
+            files['mods/modloader.gd']=self.put(read(target(self.game,'mods/modloader.gd')))
+            for k,v in current.items():
+                if v.lstrip('*')=='res://mods/modloader.gd': auto[k]=v
+        s['mods'][mid]={'name':name,'source':'Импорт с диска','files':files,'autoload':auto}; s['active'].append(mid)
+        # Adopt existing entries only if explicitly associated with this mod; shared entries stay external.
+        self.apply(s,'Импорт установленного: '+name,adopt_owned={k:v for k,v in auto.items() if v.lstrip('*')[6:] in files and v.lstrip('*')!='res://mods/modloader.gd'})
+    def toggle(self,mid,enabled,allow=False):
+        s=self.clone(); s['active']=[x for x in s['active'] if x!=mid];
+        if enabled: s['active'].append(mid)
+        self.apply(s,('Включён: ' if enabled else 'Отключён: ')+s['mods'][mid]['name'],allow)
+    def remove(self,mid,allow=False):
+        s=self.clone(); name=s['mods'].pop(mid)['name']; s['active']=[x for x in s['active'] if x!=mid]
+        for c in s['collections'].values(): c['mods']=[x for x in c['mods'] if x!=mid]
+        self.apply(s,'Удалён: '+name,allow)
+    def save_collection(self,name,description,ids):
+        s=self.clone(); cid=uuid.uuid4().hex; s['collections'][cid]={'name':name.strip() or 'Коллекция','description':description,'mods':[x for x in dict.fromkeys(ids) if x in s['mods']]}; self.save(s); return cid
+    def activate(self,cid,allow=False):
+        s=self.clone(); c=s['collections'][cid]; s['active']=list(c['mods']); self.apply(s,'Коллекция: '+c['name'],allow)
+    def export(self,cid,path):
+        c=self.state['collections'][cid]; mods={x:self.state['mods'][x] for x in c['mods']}; hashes={h for m in mods.values() for h in m['files'].values()}; manifest={'format':1,'collection':c,'mods':mods}
+        with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
+            z.writestr('manifest.json',jbytes(manifest))
+            for h in hashes: z.writestr('blobs/'+h,self.blob(h))
+    def import_collection(self,path,allow=False):
+        data=archive_files(path); m=json.loads(data['manifest.json']);
+        if m.get('format')!=1: raise ValueError('Неизвестный формат коллекции')
+        s=self.clone(); ids={}
+        for oldid,mod in m['mods'].items():
+            files={}; auto=mod['autoload'];
+            for rel,h in mod['files'].items():
+                rel=game_rel(rel)
+                if not re.fullmatch('[a-f0-9]{64}',h) or sha(data['blobs/'+h])!=h: raise ValueError('Повреждённая коллекция')
+                files[rel]=self.put(data['blobs/'+h])
+            for k,v in auto.items(): game_rel(v.lstrip('*')[6:]) if v.lstrip('*').startswith('res://mods/') else (_ for _ in ()).throw(ValueError('Неверный autoload'))
+            mid=next((k for k,v in s['mods'].items() if v['name'].casefold()==str(mod['name']).casefold()),uuid.uuid4().hex); ids[oldid]=mid; s['mods'][mid]={'name':str(mod['name']),'source':'Коллекция','files':files,'autoload':auto}
+        c=m['collection']; cid=uuid.uuid4().hex; s['collections'][cid]={'name':str(c['name']),'description':str(c.get('description','')),'mods':[ids[x] for x in c['mods']]}; s['active']=list(s['collections'][cid]['mods']); self.apply(s,'Импорт: '+str(c['name']),allow)
+    def backups(self): return sorted((self.work/'backups').glob('*.json'),reverse=True)
+    def restore(self,name):
+        if not re.fullmatch(r'[\w-]+\.json',name) or not self.backups() or self.backups()[0].name!=name: raise ValueError('Можно откатить только последнюю операцию')
+        b=json.loads((self.work/'backups'/name).read_text('utf-8')); before={rel:self.put(read(target(self.game,rel))) for rel in b['before']}; j=self.work/'pending.json'; atomic(j,jbytes({'before':before,'old':self.state}))
+        try:
+            for rel,h in b['before'].items(): atomic(target(self.game,rel),self.blob(h))
+            self.save(b['old']); j.unlink(); (self.work/'backups'/name).unlink()
+        except Exception: self.recover(); raise
+    def status(self):
+        if not self.game: return {'game':None,'mods':[],'collections':[],'external':[],'backups':[],'log':[]}
+        cfg=read(target(self.game,'override.cfg')); err=None
+        try: autoload=entries(cfg)
+        except Exception as e: autoload={}; err=str(e)
+        managed={p.split('/')[1].casefold() for m in self.state['mods'].values() for p in m['files']}; directory=self.game/'mods'
+        external=[p.name for p in directory.iterdir() if p.name.casefold() not in managed] if directory.is_dir() else []
+        return {'game':str(self.game),'mods':[{'id':k,'name':v['name'],'source':v['source'],'count':len(v['files']),'files':list(v['files']),'autoload':v['autoload'],'enabled':k in self.state['active']} for k,v in self.state['mods'].items()], 'collections':[{'id':k,**v} for k,v in self.state['collections'].items()], 'external':external,'backups':[x.name for x in self.backups()],'log':self.state['log'][::-1],'autoload':autoload,'cfg_error':err}

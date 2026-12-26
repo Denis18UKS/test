@@ -1,0 +1,111 @@
+from pathlib import Path
+import os, sys, json, re, threading, subprocess
+from functools import wraps
+import webview
+from webview.dom import DOMEventHandler
+from core import Manager, prepare, archive_files
+BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
+HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPModManager'
+
+def detect():
+    roots=[]
+    if sys.platform=='win32':
+        import winreg
+        for key in (r'Software\Valve\Steam',r'SOFTWARE\WOW6432Node\Valve\Steam'):
+            for hive in (winreg.HKEY_CURRENT_USER,winreg.HKEY_LOCAL_MACHINE):
+                try:
+                    with winreg.OpenKey(hive,key) as k:
+                        for val in ('SteamPath','InstallPath'):
+                            try: roots.append(Path(winreg.QueryValueEx(k,val)[0]))
+                            except OSError: pass
+                except OSError: pass
+    roots += [Path(os.environ.get('ProgramFiles(x86)','C:/Program Files (x86)'))/'Steam',Path.home()/'.steam/steam']
+    libraries=set(roots)
+    for r in roots:
+        f=r/'steamapps/libraryfolders.vdf'
+        if f.is_file():
+            for p in re.findall(r'"path"\s*"([^"\n]+)"',f.read_text('utf-8',errors='replace')): libraries.add(Path(p.replace('\\\\','\\')))
+    for r in libraries:
+        common=r/'steamapps/common'
+        if common.is_dir():
+            for p in common.iterdir():
+                if p.is_dir() and re.sub('[^a-z]','',p.name.lower())=='standardprocedures': return str(p)
+    return None
+
+def guarded(fn):
+    @wraps(fn)
+    def run(self,*a):
+        try:
+            with self.lock: return {'ok':True,'data':fn(self,*a)}
+        except Exception as e: return {'ok':False,'error':str(e)}
+    run.__name__=fn.__name__; return run
+
+class Api:
+    def __init__(self): self.m=Manager(HOME); self.lock=threading.RLock(); self.window=None
+    @guarded
+    def status(self): return self.m.status()
+    @guarded
+    def locate(self):
+        p=detect()
+        if not p: raise ValueError('Steam-библиотека с игрой не найдена. Укажите папку вручную.')
+        self.m.set_game(p); return self.m.status()
+    @guarded
+    def choose_game(self):
+        p=self.window.create_file_dialog(webview.FileDialog.FOLDER)
+        if p: self.m.set_game(p[0])
+        return self.m.status()
+    @guarded
+    def choose_archives(self):
+        return list(self.window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('Архивы и коллекции (*.zip;*.rar;*.7z;*.spcollection)','Все файлы (*.*)')) or [])
+    @guarded
+    def inspect(self,path):
+        if str(path).lower().endswith('.spcollection'): return {'collection':True,'path':path,'name':Path(path).stem}
+        files,auto,loose,extras=prepare(path); self.m.require(); existing=[]
+        for rel,data in files.items():
+            p=self.m.game/rel
+            if p.is_file() and p.read_bytes()!=data: existing.append(rel)
+        return {'path':path,'name':Path(path).stem,'files':list(files),'autoload':auto,'loose':loose,'extras':extras,'existing':existing}
+    @guarded
+    def install(self,path,name,mapping,folder,allow): self.m.install(path,name,mapping,folder,allow); return self.m.status()
+    @guarded
+    def adopt(self,name): self.m.adopt(name); return self.m.status()
+    @guarded
+    def toggle(self,mid,enabled,allow): self.m.toggle(mid,enabled,allow); return self.m.status()
+    @guarded
+    def remove(self,mid,allow): self.m.remove(mid,allow); return self.m.status()
+    @guarded
+    def save_collection(self,name,description,ids): self.m.save_collection(name,description,ids); return self.m.status()
+    @guarded
+    def activate(self,cid,allow): self.m.activate(cid,allow); return self.m.status()
+    @guarded
+    def export_collection(self,cid):
+        p=self.window.create_file_dialog(webview.FileDialog.SAVE,save_filename='collection.spcollection',file_types=('Коллекция (*.spcollection)',))
+        if not p: return None
+        p=p[0] if isinstance(p,(tuple,list)) else p
+        if not p.lower().endswith('.spcollection'): p+='.spcollection'
+        self.m.export(cid,p); return p
+    @guarded
+    def import_collection(self,p,allow): self.m.import_collection(p,allow); return self.m.status()
+    @guarded
+    def restore(self,name): self.m.restore(name); return self.m.status()
+    @guarded
+    def open_game(self):
+        self.m.require(); os.startfile(str(self.m.game)); return True
+    @guarded
+    def launch(self):
+        self.m.require(); exe=next((x for x in self.m.game.glob('*.exe') if 'standard' in x.name.lower()),None)
+        if not exe: raise ValueError('EXE игры не найден')
+        subprocess.Popen([str(exe)],cwd=self.m.game); return True
+
+def bind(window):
+    def drop(e):
+        data=e.get('dataTransfer') or e.get('domTransfer') or {}; paths=[x.get('pywebviewFullPath') for x in data.get('files',[]) if x.get('pywebviewFullPath')]
+        if paths: window.evaluate_js('window.receiveDrop('+json.dumps(paths,ensure_ascii=True)+')')
+    window.dom.document.events.dragover += DOMEventHandler(lambda e:None,prevent_default=True)
+    window.dom.document.events.dragenter += DOMEventHandler(lambda e:None,prevent_default=True)
+    window.dom.document.events.drop += DOMEventHandler(drop,prevent_default=True)
+
+if __name__=='__main__':
+    api=Api(); window=webview.create_window('SP // Mod Manager',str(BASE/'ui'/'index.html'),js_api=api,width=1220,height=800,min_size=(850,600),background_color='#10141d',text_select=True); api.window=window
+    window.events.loaded += lambda: bind(window)
+    webview.start(gui='edgechromium' if sys.platform=='win32' else None,debug=False)
