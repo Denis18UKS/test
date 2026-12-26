@@ -1,7 +1,7 @@
 [Setup]
 AppId={{483C3D7C-0F63-4B01-91C9-6437FA1D2294}
 AppName=Standard Procedures Mod Manager
-AppVersion=0.1.2
+AppVersion=0.1.3
 DefaultDirName={localappdata}\Programs\SPModManager
 DefaultGroupName=SP Mod Manager
 PrivilegesRequired=lowest
@@ -21,6 +21,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 Source: "dist\SPModManager\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
 Name: "{group}\SP Mod Manager"; Filename: "{app}\SPModManager.exe"
+Name: "{group}\SP Mod Manager (Safe Mode)"; Filename: "{app}\SPModManager.exe"; Parameters: "--safe-mode"
 Name: "{autodesktop}\SP Mod Manager"; Filename: "{app}\SPModManager.exe"; Tasks: desktopicon
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.spmm"; ValueType: string; ValueData: "SPModManager.Collection"; Flags: uninsdeletevalue
