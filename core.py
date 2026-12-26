@@ -90,6 +90,78 @@ def merge_cfg(raw, desired, owned):
         new[at:at]=[f'{k}="{v}"{nl}' for k,v in add.items()]
     result=''.join(new).encode('utf-8'); return (b'\xef\xbb\xbf'+result if bom else result),next_owned
 
+LEGACY_LOADER = '*res://mods/modloader.gd'
+MODERN_LOADER = '*res://mods/ModLoader/loader.gd'
+LOADER_ALIAS = 'LegacyModLoader'
+
+def edit_autoload(raw, key, replacement=None):
+    """Rename or remove one known [autoload] key, retaining line endings and comments."""
+    txt,bom=cfg_decode(raw); sec=''; managed=False; out=[]
+    for line in txt.splitlines(keepends=True):
+        stripped=line.rstrip('\r\n'); header=SECTION.match(stripped)
+        if header: sec=header[1].lower(); managed=False
+        if sec=='autoload' and stripped.strip()=='; >>> SP Mod Loader: managed, do not edit': managed=True
+        if sec=='autoload' and stripped.strip()=='; <<< SP Mod Loader': managed=False
+        m=ENTRY.match(stripped) if sec=='autoload' else None
+        if m and m[1]==key:
+            if managed: raise ValueError(f'Запись {key} находится в блоке SP Mod Loader; автоматический перенос небезопасен.')
+            if replacement is not None: out.append(re.sub(r'^(\s*)'+re.escape(key)+r'(?=\s*=)',lambda m:m[1]+replacement,line,count=1))
+        else: out.append(line)
+    return (b'\xef\xbb\xbf' if bom else b'')+''.join(out).encode('utf-8')
+
+def prioritize_modern(raw):
+    """Modern loader must precede the mod autoloads; keep all other lines in order."""
+    txt,bom=cfg_decode(raw); lines=txt.splitlines(keepends=True); sec=''; first=None; index=None
+    for i,line in enumerate(lines):
+        header=SECTION.match(line.rstrip('\r\n'))
+        if header:
+            sec=header[1].lower()
+            if sec=='autoload' and first is None: first=i+1
+        m=ENTRY.match(line.rstrip('\r\n')) if sec=='autoload' else None
+        if m and m[1]=='ModLoader': index=i; break
+    if first is not None and index is not None and index!=first:
+        line=lines.pop(index)
+        if not line.endswith(('\r','\n')): line+='\r\n' if '\r\n' in txt else '\n'
+        lines.insert(first,line)
+    return (b'\xef\xbb\xbf' if bom else b'')+''.join(lines).encode('utf-8')
+
+def compatible_autoloads(raw, pairs, owned):
+    """Known loader collision only. Unknown collisions still fail closed.
+    Existing manual legacy entry remains manual after renaming; manager-owned entries
+    retain ownership so removing the associated mod removes only its own records.
+    """
+    current=entries(raw); owned=dict(owned); desired={}; legacy=False; modern=False
+    for k,v in pairs:
+        if k in ('ModLoader',LOADER_ALIAS) and v==LEGACY_LOADER:
+            legacy=True; continue
+        if k=='ModLoader' and v==MODERN_LOADER:
+            modern=True; continue
+        if k in desired and desired[k]!=v: raise ValueError(f'Несовместимые autoload: {k}')
+        desired[k]=v
+    external=lambda k,v: current.get(k)==v and owned.get(k)!=v
+    external_legacy=external('ModLoader',LEGACY_LOADER) or external(LOADER_ALIAS,LEGACY_LOADER)
+    external_modern=external('ModLoader',MODERN_LOADER)
+    want_legacy=legacy or external_legacy; want_modern=modern or external_modern
+    use_alias=want_legacy and (want_modern or current.get(LOADER_ALIAS)==LEGACY_LOADER or current.get('ModLoader')==MODERN_LOADER)
+    if use_alias:
+        if LOADER_ALIAS in desired and desired[LOADER_ALIAS]!=LEGACY_LOADER: raise ValueError('Конфликт LegacyModLoader: имя уже занято.')
+        if LOADER_ALIAS in current and current[LOADER_ALIAS]!=LEGACY_LOADER: raise ValueError('Конфликт LegacyModLoader: имя уже занято.')
+        if current.get('ModLoader')==LEGACY_LOADER:
+            if LOADER_ALIAS in current: raise ValueError('Старый загрузчик уже зарегистрирован дважды; операция отменена.')
+            raw=edit_autoload(raw,'ModLoader',LOADER_ALIAS)
+            if owned.get('ModLoader')==LEGACY_LOADER: owned[LOADER_ALIAS]=owned.pop('ModLoader')
+    elif want_modern and current.get('ModLoader')==LEGACY_LOADER and owned.get('ModLoader')==LEGACY_LOADER:
+        raw=edit_autoload(raw,'ModLoader'); owned.pop('ModLoader')
+    def add(k,v):
+        if k in desired and desired[k]!=v: raise ValueError(f'Несовместимые autoload: {k}')
+        desired[k]=v
+    if legacy: add(LOADER_ALIAS if use_alias else 'ModLoader',LEGACY_LOADER)
+    if modern: add('ModLoader',MODERN_LOADER)
+    # Put modern first among new entries too (it initializes before other mods).
+    if desired.get('ModLoader')==MODERN_LOADER: desired={'ModLoader':desired['ModLoader'],**{k:v for k,v in desired.items() if k!='ModLoader'}}
+    return raw,desired,owned
+
+
 def sevenzip():
     import sys
     base=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
@@ -198,16 +270,16 @@ class Manager:
             for rel,h in j['before'].items(): atomic(target(self.game,rel),self.blob(h))
             self.save(j['old']); journal.unlink()
     def apply(self,s,action,allow=False,adopt_owned=None):
-        self.require(); old=self.state; layers={}; desired={}; conflicts=[]
+        self.require(); old=self.state; layers={}; pairs=[]; conflicts=[]
         for mid in s['active']:
             m=s['mods'][mid]
             for rel,h in m['files'].items():
                 if rel in layers and layers[rel]!=h: conflicts.append(rel)
                 if rel=='mods/modloader.gd' and rel in layers: continue
                 layers[rel]=h
-            for k,v in m['autoload'].items():
-                if k in desired and desired[k]!=v: raise ValueError(f'Несовместимые autoload: {k}')
-                desired[k]=v
+            pairs.extend(m['autoload'].items())
+        cfg=target(self.game,'override.cfg'); raw=read(cfg)
+        working,desired,ownership=compatible_autoloads(raw,pairs,{**old['owned'],**(adopt_owned or {})})
         affected=set(old['applied'])|set(layers); before={}; writes={}
         if len({r.casefold() for r in affected}) != len(affected): raise ValueError('Конфликт регистра путей')
         for rel in sorted(affected):
@@ -222,7 +294,25 @@ class Manager:
         for k,v in desired.items():
             rel=game_rel(v.lstrip('*')[6:]); h=writes.get(rel,'not-managed')
             if (h is None) or (h=='not-managed' and not target(self.game,rel).is_file()): raise ValueError(f'Отсутствует зависимость autoload {k}: {rel}')
-        cfg=target(self.game,'override.cfg'); raw=read(cfg); merged,s['owned']=merge_cfg(raw,desired,{**old['owned'],**(adopt_owned or {})}); before['override.cfg']=self.put(raw)
+        merged,s['owned']=merge_cfg(working,desired,ownership); before['override.cfg']=self.put(raw)
+        actual=entries(merged)
+        if actual.get('ModLoader')==MODERN_LOADER and actual.get(LOADER_ALIAS)==LEGACY_LOADER:
+            merged=prioritize_modern(merged)
+            def exists(rel):
+                return writes[rel] is not None if rel in writes else target(self.game,rel).is_file()
+            for path in ('mods/modloader.gd','mods/ModLoader/loader.gd'):
+                if not exists(path): raise ValueError('Отсутствует загрузчик: '+path)
+            # Legacy scans every direct mods/<folder>/mod.gd. Do not start it twice.
+            for key,val in actual.items():
+                rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
+                if re.fullmatch(r'mods/[^/]+/mod\.gd',rel) and exists(rel):
+                    raise ValueError(f'Риск двойного запуска: {key} и старый загрузчик используют {rel}. Установка отменена.')
+            folders={r.split('/')[1] for r in writes if r.startswith('mods/') and r.count('/')>=2}
+            mod_dir=self.game/'mods'
+            if mod_dir.is_dir(): folders.update(x.name for x in mod_dir.iterdir() if x.is_dir() and not x.is_symlink())
+            for folder in folders:
+                if exists(f'mods/{folder}/mod.gd') and exists(f'mods/{folder}/mod.json'):
+                    raise ValueError(f'Риск двойного запуска: {folder} содержит mod.gd и mod.json. Установка отменена до проверки совместимости.')
         for key,val in entries(merged).items():
             rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
             if rel in writes and writes[rel] is None: raise ValueError(f'Файл используется существующей записью {key}: {rel}')
@@ -263,7 +353,7 @@ class Manager:
         self.apply(s,'Установка: '+name,allow); return mid
     def adopt(self,name):
         self.require(); name=safe_rel(name)
-        if '/' in name or name.casefold()=='modloader.gd': raise ValueError('Общий загрузчик нельзя импортировать отдельно')
+        if '/' in name or name.casefold() in ('modloader.gd','modloader'): raise ValueError('Общий загрузчик нельзя импортировать отдельно')
         p=self.game/'mods'/name
         if p.is_symlink() or not p.exists(): raise ValueError('Мод не найден')
         candidates=[p] if p.is_file() else [x for x in p.rglob('*') if x.is_file()]
