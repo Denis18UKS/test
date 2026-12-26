@@ -42,10 +42,9 @@ class DualLoaderTests(unittest.TestCase):
         self.m.install(self.legacy()); self.cfg.write_bytes(self.cfg.read_bytes()+b'LegacyModLoader="*res://mods/unrelated.gd"\n'); orig=self.cfg.read_bytes()
         with self.assertRaisesRegex(ValueError,'Конфликт LegacyModLoader'): self.m.install(self.modern())
         self.assertEqual(self.cfg.read_bytes(),orig); self.assertFalse(self.game.joinpath('mods/ModLoader/loader.gd').exists())
-    def test_dual_entrypoint_blocked(self):
+    def test_dual_manifest_without_entrypoint_allowed(self):
         self.m.install(self.legacy()); self.put('mods/MeleeRevamped/mod.json',b'{}'); orig=self.cfg.read_bytes()
-        with self.assertRaisesRegex(ValueError,'Риск двойного запуска'): self.m.install(self.modern())
-        self.assertEqual(self.cfg.read_bytes(),orig)
+        self.m.install(self.modern()); self.assert_dual()
     def test_duplicate_direct_autoload_blocked(self):
         self.m.install(self.legacy()); self.cfg.write_bytes(self.cfg.read_bytes()+b'Melee="*res://mods/MeleeRevamped/mod.gd"\n'); orig=self.cfg.read_bytes()
         with self.assertRaisesRegex(ValueError,'Риск двойного запуска'): self.m.install(self.modern())
