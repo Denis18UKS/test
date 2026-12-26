@@ -1,12 +1,19 @@
 from pathlib import Path
-import os, sys, json, re, threading, subprocess, tempfile
+import os, sys, json, re, threading, subprocess, tempfile, logging, faulthandler
 from functools import wraps
+BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
+HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPModManager'
+SAFE_MODE='--safe-mode' in sys.argv
+HOME.mkdir(parents=True,exist_ok=True)
+logging.basicConfig(filename=str(HOME/'startup.log'),level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',encoding='utf-8')
+logging.info('Starting SPMM 0.1.3; safe_mode=%s',SAFE_MODE)
+trace_file=open(HOME/'startup-trace.log','w',encoding='utf-8')
+faulthandler.dump_traceback_later(30,file=trace_file)
 import webview
 from webview.dom import DOMEventHandler
 from core import Manager, prepare, archive_files
 from bundle import make_bundle
-BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
-HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPModManager'
+logging.info('Imports complete')
 
 def detect():
     roots=[]
@@ -37,47 +44,54 @@ def guarded(fn):
     @wraps(fn)
     def run(self,*a):
         try:
-            with self.lock: return {'ok':True,'data':fn(self,*a)}
-        except Exception as e: return {'ok':False,'error':str(e)}
+            with self.lock:
+                logging.info('Begin %s',fn.__name__); result=fn(self,*a); logging.info('End %s',fn.__name__); return {'ok':True,'data':result}
+        except Exception as e:
+            logging.exception('Failed %s',fn.__name__); return {'ok':False,'error':str(e)}
     run.__name__=fn.__name__; return run
 
 class Api:
-    def __init__(self): self.m=Manager(HOME); self.lock=threading.RLock(); self.window=None
+    def __init__(self): self._m=None; self.lock=threading.RLock(); self.window=None
+    def _manager(self):
+        if self._m is None:
+            logging.info('Loading manager state'); self._m=Manager(HOME,autoload=not SAFE_MODE); logging.info('Manager state loaded')
+        return self._m
     @guarded
-    def status(self): return self.m.status()
+    def status(self):
+        result=self._manager().status(); result['safe_mode']=SAFE_MODE; faulthandler.cancel_dump_traceback_later(); return result
     @guarded
     def locate(self):
         p=detect()
         if not p: raise ValueError('Steam-библиотека с игрой не найдена. Укажите папку вручную.')
-        self.m.set_game(p); return self.m.status()
+        self._manager().set_game(p); return self._manager().status()
     @guarded
     def choose_game(self):
         p=self.window.create_file_dialog(webview.FileDialog.FOLDER)
-        if p: self.m.set_game(p[0])
-        return self.m.status()
+        if p: self._manager().set_game(p[0])
+        return self._manager().status()
     @guarded
     def choose_archives(self):
         return list(self.window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('Архивы и коллекции (*.zip;*.rar;*.7z;*.spcollection;*.spmm)','Все файлы (*.*)')) or [])
     @guarded
     def inspect(self,path):
         if str(path).lower().endswith(('.spcollection','.spmm')): return {'collection':True,'path':path,'name':Path(path).stem}
-        files,auto,loose,extras=prepare(path); self.m.require(); existing=[]
+        files,auto,loose,extras=prepare(path); self._manager().require(); existing=[]
         for rel,data in files.items():
-            p=self.m.game/rel
+            p=self._manager().game/rel
             if p.is_file() and p.read_bytes()!=data: existing.append(rel)
         return {'path':path,'name':Path(path).stem,'files':list(files),'autoload':auto,'loose':loose,'extras':extras,'existing':existing}
     @guarded
-    def install(self,path,name,mapping,folder,allow): self.m.install(path,name,mapping,folder,allow); return self.m.status()
+    def install(self,path,name,mapping,folder,allow): self._manager().install(path,name,mapping,folder,allow); return self._manager().status()
     @guarded
-    def adopt(self,name): self.m.adopt(name); return self.m.status()
+    def adopt(self,name): self._manager().adopt(name); return self._manager().status()
     @guarded
-    def toggle(self,mid,enabled,allow): self.m.toggle(mid,enabled,allow); return self.m.status()
+    def toggle(self,mid,enabled,allow): self._manager().toggle(mid,enabled,allow); return self._manager().status()
     @guarded
-    def remove(self,mid,allow): self.m.remove(mid,allow); return self.m.status()
+    def remove(self,mid,allow): self._manager().remove(mid,allow); return self._manager().status()
     @guarded
-    def save_collection(self,name,description,ids): self.m.save_collection(name,description,ids); return self.m.status()
+    def save_collection(self,name,description,ids): self._manager().save_collection(name,description,ids); return self._manager().status()
     @guarded
-    def activate(self,cid,allow): self.m.activate(cid,allow); return self.m.status()
+    def activate(self,cid,allow): self._manager().activate(cid,allow); return self._manager().status()
     @guarded
     def startup_collection(self):
         return next((str(Path(x).resolve()) for x in sys.argv[1:] if x.lower().endswith(('.spmm','.spcollection')) and Path(x).is_file()),None)
@@ -93,21 +107,21 @@ class Api:
         if mode=='exe':
             if setup is None: raise ValueError('Для EXE-коллекции установите менеджер через полный установщик.')
             with tempfile.TemporaryDirectory() as d:
-                pack=Path(d)/'collection.spmm'; self.m.export(cid,pack,setup); make_bundle(BASE/'CollectionBootstrap.exe',pack,p)
-        else: self.m.export(cid,p,setup)
+                pack=Path(d)/'collection.spmm'; self._manager().export(cid,pack,setup); make_bundle(BASE/'CollectionBootstrap.exe',pack,p)
+        else: self._manager().export(cid,p,setup)
         return p
     @guarded
-    def import_collection(self,p,allow): self.m.import_collection(p,allow); return self.m.status()
+    def import_collection(self,p,allow): self._manager().import_collection(p,allow); return self._manager().status()
     @guarded
-    def restore(self,name): self.m.restore(name); return self.m.status()
+    def restore(self,name): self._manager().restore(name); return self._manager().status()
     @guarded
     def open_game(self):
-        self.m.require(); os.startfile(str(self.m.game)); return True
+        self._manager().require(); os.startfile(str(self._manager().game)); return True
     @guarded
     def launch(self):
-        self.m.require(); exe=next((x for x in self.m.game.glob('*.exe') if 'standard' in x.name.lower()),None)
+        self._manager().require(); exe=next((x for x in self._manager().game.glob('*.exe') if 'standard' in x.name.lower()),None)
         if not exe: raise ValueError('EXE игры не найден')
-        subprocess.Popen([str(exe)],cwd=self.m.game); return True
+        subprocess.Popen([str(exe)],cwd=self._manager().game); return True
 
 def bind(window):
     def drop(e):
@@ -119,5 +133,13 @@ def bind(window):
 
 if __name__=='__main__':
     api=Api(); window=webview.create_window('SP // Mod Manager',str(BASE/'ui'/'index.html'),js_api=api,width=1220,height=800,min_size=(850,600),background_color='#10141d',text_select=True); api.window=window
-    window.events.loaded += lambda: bind(window)
-    webview.start(gui='edgechromium' if sys.platform=='win32' else None,debug=False)
+    def loaded():
+        logging.info('Window loaded')
+        try: bind(window)
+        except Exception: logging.exception('Drag and drop initialization failed')
+    window.events.loaded += loaded
+    logging.info('Starting webview')
+    try: webview.start(gui='edgechromium' if sys.platform=='win32' else None,debug=False)
+    except Exception:
+        logging.exception('Webview startup failed'); raise
+    finally: faulthandler.cancel_dump_traceback_later()
