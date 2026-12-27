@@ -4,6 +4,22 @@ import hashlib, json, os, re, shutil, stat, subprocess, tempfile, time, uuid, zi
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from collections import defaultdict
+import threading
+from contextlib import contextmanager
+
+class Cancelled(ValueError): pass
+_progress=threading.local()
+
+@contextmanager
+def operation_progress(callback):
+    old=getattr(_progress,"callback",None); _progress.callback=callback
+    try: yield
+    finally: _progress.callback=old
+
+def report(stage,done=0,total=0,cancellable=True):
+    cb=getattr(_progress,"callback",None)
+    if cb: cb(stage,done,total,cancellable)
+
 MAX_BYTES = 2 * 1024**3
 MAX_FILES = 20000
 SECTION = re.compile(r'^\s*\[([^]]+)\]\s*(?:[;#].*)?$')
@@ -186,10 +202,19 @@ def archive_files(path):
         with zipfile.ZipFile(path) as z:
             members=z.infolist()
             if len(members)>MAX_FILES or sum(x.file_size for x in members)>MAX_BYTES: raise ValueError('Слишком большой архив')
+            done=0; size=sum(x.file_size for x in members if not x.is_dir())
+            report("Распаковка ZIP",0,size)
             for i in members:
                 safe_rel(i.filename)
                 if stat.S_ISLNK(i.external_attr>>16) or i.flag_bits&1: raise ValueError('Ссылки и зашифрованные архивы не поддерживаются')
-                if not i.is_dir(): add(i.filename,z.read(i))
+                if not i.is_dir():
+                    chunks=[]
+                    with z.open(i) as stream:
+                        while True:
+                            chunk=stream.read(1024*1024)
+                            if not chunk: break
+                            chunks.append(chunk); done+=len(chunk); report("Распаковка ZIP",done,size)
+                    add(i.filename,b"".join(chunks))
     else:
         exe=sevenzip()
         if not exe: raise ValueError('Для RAR/7z нужен 7-Zip. Установите 7-Zip или соберите приложение с ним.')
@@ -208,10 +233,12 @@ def archive_files(path):
             if info.get('Folder')=='+' or attr.startswith('D'): continue
             size=int(info.get('Size','0')); records.append((name,info['Path'],size))
         if len(records)>MAX_FILES or sum(r[2] for r in records)>MAX_BYTES: raise ValueError('Слишком большой архив')
+        done=0; total_size=sum(r[2] for r in records)
         for name,original,size in records:
+            report('Распаковка RAR/7z: '+name,done,total_size)
             r=subprocess.run([exe,'x','-so','-spd','-p-','--',str(path),original],capture_output=True,timeout=180,**flags)
             if r.returncode or len(r.stdout)!=size: raise ValueError(f'Не удалось извлечь {name}')
-            add(name,r.stdout)
+            add(name,r.stdout); done+=size; report("Распаковка RAR/7z",done,total_size)
     if not out: raise ValueError('Архив пуст')
     return out
 
@@ -250,7 +277,9 @@ def prepare(path, mapping=None, folder=''):
             for k,v in entries(data).items():
                 if not v.lstrip('*').startswith('res://'): raise ValueError(f'Некорректный autoload: {k}={v}')
                 roots.add(game_rel(v.lstrip('*')[6:]).split('/')[0])
-    for src,data in files.items():
+    mapped_keys=set()
+    for index,(src,data) in enumerate(files.items(),1):
+        report("Проверка структуры архива",index,len(files))
         parts=src.split('/'); low=[p.lower() for p in parts]
         if parts[-1].lower()=='override.cfg':
             for k,v in entries(data).items():
@@ -272,8 +301,8 @@ def prepare(path, mapping=None, folder=''):
         elif folder: dst='mods/'+safe_rel(folder)+'/'+src
         else: loose.append(src); continue
         dst=game_rel(dst)
-        if dst.casefold() in {k.casefold() for k in mapped}: raise ValueError(f'Дублирующийся целевой путь {dst}')
-        mapped[dst]=data
+        if dst.casefold() in mapped_keys: raise ValueError(f'Дублирующийся целевой путь {dst}')
+        mapped[dst]=data; mapped_keys.add(dst.casefold())
     for k in sorted(optional-required):
         rel=game_rel(auto[k].lstrip('*')[6:])
         if rel not in mapped:
@@ -286,7 +315,7 @@ def prepare(path, mapping=None, folder=''):
 
 class Manager:
     def __init__(self,home,autoload=True):
-        self.home=Path(home); self.home.mkdir(parents=True,exist_ok=True); self.settings=self.home/'settings.json'; self.game=None; self.startup_error=None
+        self.home=Path(home); self.home.mkdir(parents=True,exist_ok=True); self.settings=self.home/'settings.json'; self.game=None; self.startup_error=None; self._hash_cache={}
         if autoload and self.settings.exists():
             try:
                 p=Path(json.loads(self.settings.read_text('utf-8'))['game']); self.set_game(p) if p.is_dir() else None
@@ -300,10 +329,36 @@ class Manager:
             self.work=self.home/'games'/sha(str(p).casefold().encode())[:20]; self.work.mkdir(parents=True,exist_ok=True)
             self.statefile=self.work/'state.json'; self.blobs=self.work/'blobs'; self.blobs.mkdir(exist_ok=True)
             self.state=json.loads(self.statefile.read_text('utf-8')) if self.statefile.exists() else {'mods':{},'active':[],'baseline':{},'owned':{},'applied':{},'collections':{},'log':[]}
-            self.recover()
+            self.recover(); self.migrate(self.state); self._hash_cache.clear()
             atomic(self.settings,jbytes({'game':str(p)})); self.startup_error=None
         except Exception as e:
             self.game=None; self.startup_error=str(e); raise
+    @staticmethod
+    def migrate(s):
+        if 'manual_active' not in s:
+            # Old versions had a single effective active list. Recover an exact matching collection when possible.
+            active=s['active']; match=next((k for k,c in s['collections'].items() if active and set(c.get('active',c['mods']))==set(active)),None)
+            s['enabled_collections']=[match] if match else []
+            s['manual_active']=[] if match else list(active)
+        s.setdefault('enabled_collections',[])
+        return s
+    @staticmethod
+    def effective(s):
+        active=list(s['manual_active'])
+        for cid in s['enabled_collections']:
+            c=s['collections'].get(cid)
+            if c: active.extend(c.get('active',c['mods']))
+        # Preserve existing file priority where possible.
+        wanted=set(active); s['active']=list(dict.fromkeys([x for x in s['active'] if x in wanted]+active))
+    @staticmethod
+    def set_mod(s,mid,enabled):
+        s['manual_active']=[x for x in s['manual_active'] if x!=mid]
+        containing=[s['collections'][k] for k in s['enabled_collections'] if mid in s['collections'][k]['mods']]
+        for c in containing:
+            c['active']=[x for x in c.get('active',c['mods']) if x!=mid]
+            if enabled: c['active'].append(mid)
+        if enabled and not containing: s['manual_active'].append(mid)
+        Manager.effective(s)
     def require(self):
         if self.game is None: raise ValueError('Сначала выберите папку игры')
     def put(self,b):
@@ -312,16 +367,19 @@ class Manager:
         if not p.exists(): atomic(p,b)
         return h
     def blob(self,h): return None if h is None else (self.blobs/h).read_bytes()
-    def clone(self): return json.loads(json.dumps(self.state))
+    def clone(self): return self.migrate(json.loads(json.dumps(self.state)))
     def save(self,s): atomic(self.statefile,jbytes(s)); self.state=s
     def recover(self):
         journal=self.work/'pending.json'
         if journal.exists():
             j=json.loads(journal.read_text('utf-8'))
-            for rel,h in j['before'].items(): atomic(target(self.game,rel),self.blob(h))
-            self.save(j['old']); journal.unlink()
-    def apply(self,s,action,allow=False,adopt_owned=None):
-        self.require(); old=self.state; layers={}; pairs=[]; conflicts=[]
+            for i,(rel,h) in enumerate(j['before'].items()):
+                report('Восстановление файлов',i,len(j['before']),False); atomic(target(self.game,rel),self.blob(h))
+            self.save(self.migrate(j['old'])); journal.unlink()
+    def apply(self,s,action,allow=False,adopt_owned=None,drift=None):
+        self.require(); old=self.state; layers={}; pairs=[]; conflicts=[]; drift=drift or {}; unresolved=set()
+        def permitted(message): return allow is True or (isinstance(allow,list) and message in allow)
+        report("Подготовка операции")
         for mid in s['active']:
             m=s['mods'][mid]
             for rel,h in m['files'].items():
@@ -335,17 +393,25 @@ class Manager:
         legacy_rel='mods/modloader.gd'
         if LEGACY_LOADER in entries(raw).values() and target(self.game,legacy_rel).is_file(): affected.add(legacy_rel)
         if len({r.casefold() for r in affected}) != len(affected): raise ValueError('Конфликт регистра путей')
-        for rel in sorted(affected):
+        for i,rel in enumerate(sorted(affected),1):
+            report('Проверка файлов игры: '+rel,i-1,len(affected))
             p=target(self.game,rel); current=self.put(read(p)); before[rel]=current
-            if rel in old['applied'] and current!=old['applied'][rel]: raise ValueError(f'Файл изменён вне менеджера: {rel}. Сделайте копию и восстановите ожидаемую версию.')
+            if rel in old['applied'] and current!=old['applied'][rel]:
+                if rel in drift and current==drift[rel]: pass
+                elif current is None and rel not in layers: s['baseline'][rel]=None
+                elif rel in layers and layers[rel]==old['applied'][rel] and rel!='mods/modloader.gd': unresolved.add(rel)
+                else: raise ValueError(f'Файл изменён вне менеджера: {rel}. Откройте «Мои моды» → Проверить файлы и выберите действие.')
             if rel not in s['baseline']: s['baseline'][rel]=current
             base=s['baseline'][rel]; wanted=layers.get(rel,base)
             if rel=='mods/modloader.gd' and base is not None: wanted=base
-            elif rel in layers and base is not None and base!=wanted: conflicts.append(rel)
+            elif rel in layers and base is not None and base!=wanted and old['applied'].get(rel)!=wanted and current!=wanted and rel not in drift: conflicts.append(rel)
             writes[rel]=wanted
-        if conflicts and not allow: raise ValueError('Конфликт файлов; требуется явное подтверждение: '+', '.join(sorted(set(conflicts))))
+        if conflicts:
+            message='Конфликт файлов; требуется явное подтверждение: '+', '.join(sorted(set(conflicts)))
+            if not permitted(message): raise ValueError(message)
         for k,v in desired.items():
             rel=game_rel(v.lstrip('*')[6:]); h=writes.get(rel,'not-managed')
+            if rel in unresolved and entries(raw).get(k)!=v: raise ValueError('Сначала восстановите изменённую зависимость: '+rel)
             if (h is None) or (h=='not-managed' and not target(self.game,rel).is_file()): raise ValueError(f'Отсутствует зависимость autoload {k}: {rel}')
         merged,s['owned']=merge_cfg(working,desired,ownership); before['override.cfg']=self.put(raw)
         actual=entries(merged)
@@ -384,18 +450,23 @@ class Manager:
                             if isinstance(entry,dict) and str(entry.get('path','')).lstrip('*')==f'res://{legacy}' and not (patched is not None and legacy in direct_paths): duplicate.append(f'{folder}: {legacy}')
                     except (ValueError,TypeError,AttributeError):
                         duplicate.append(f'{folder}: манифест не читается')
-            if duplicate and not allow: raise ValueError('Риск двойного запуска: '+', '.join(sorted(set(duplicate)))+'. Подтвердите установку только если доверяете совместимости.')
+            if duplicate:
+                message='Риск двойного запуска: '+', '.join(sorted(set(duplicate)))+'. Подтвердите установку только если доверяете совместимости.'
+                if not permitted(message): raise ValueError(message)
         for key,val in entries(merged).items():
             rel=val.lstrip('*')[6:] if val.lstrip('*').startswith('res://') else ''
             if rel in writes and writes[rel] is None: raise ValueError(f'Файл используется существующей записью {key}: {rel}')
         if raw is not None or merged: writes['override.cfg']=self.put(merged)
         s['applied']={rel:writes[rel] for rel in tracked}; s['baseline']={rel:s['baseline'][rel] for rel in tracked}
         s['log']=(s['log']+[{'time':time.strftime('%Y-%m-%d %H:%M:%S'),'action':action}])[-200:]
+        report('Резервное копирование',0,1)
         journal=self.work/'pending.json'; backup=self.work/'backups'/f'{datetime.now().strftime("%Y%m%d-%H%M%S-%f")}-{uuid.uuid4().hex[:6]}.json'
         atomic(backup,jbytes({'before':before,'old':old})); atomic(journal,jbytes({'before':before,'old':old}))
         try:
-            for rel,h in writes.items():
+            for i,(rel,h) in enumerate(writes.items(),1):
+                report("Установка файлов: "+rel,i-1,len(writes))
                 p=target(self.game,rel)
+                if rel in unresolved: continue
                 if before[rel]!=h: atomic(p,self.blob(h))
                 if h is None and rel.startswith('mods/'):
                     d=p.parent
@@ -403,9 +474,10 @@ class Manager:
                         try: d.rmdir()
                         except OSError: break
                         d=d.parent
-            self.save(s); journal.unlink()
+            report("Сохранение состояния",0,1,False)
+            self.save(s); journal.unlink(); self._hash_cache.clear()
         except Exception:
-            self.recover(); raise
+            self.recover(); backup.unlink(missing_ok=True); raise
     def install(self,path,name='',mapping=None,folder='',allow=False):
         self.require(); files,auto,loose,_=prepare(path,mapping,folder)
         if loose: raise ValueError('Назначьте целевые пути: '+', '.join(loose))
@@ -420,8 +492,11 @@ class Manager:
                 if v.lstrip('*')=='res://mods/modloader.gd':
                     data=read(target(self.game,'mods/modloader.gd')); files['mods/modloader.gd']=legacy_original(data) or data; auto[k]=v
         s=self.clone(); name=name.strip() or Path(path).stem; mid=next((k for k,v in s['mods'].items() if v['name'].casefold()==name.casefold()),uuid.uuid4().hex)
-        s['mods'][mid]={'name':name,'source':Path(path).name,'files':{k:self.put(v) for k,v in files.items()},'autoload':auto}
-        if mid not in s['active']: s['active'].append(mid)
+        stored={}
+        for i,(k,v) in enumerate(files.items(),1):
+            report('Сохранение в библиотеку',i-1,len(files)); stored[k]=self.put(v)
+        s['mods'][mid]={'name':name,'source':Path(path).name,'files':stored,'autoload':auto}
+        self.set_mod(s,mid,True)
         self.apply(s,'Установка: '+name,allow); return mid
     def adopt(self,name):
         self.require(); name=safe_rel(name)
@@ -444,23 +519,83 @@ class Manager:
             data=read(target(self.game,'mods/modloader.gd')); files['mods/modloader.gd']=self.put(legacy_original(data) or data)
             for k,v in current.items():
                 if v.lstrip('*')=='res://mods/modloader.gd': auto[k]=v
-        s['mods'][mid]={'name':name,'source':'Импорт с диска','files':files,'autoload':auto}; s['active'].append(mid)
+        s['mods'][mid]={'name':name,'source':'Импорт с диска','files':files,'autoload':auto}; self.set_mod(s,mid,True)
         # Adopt existing entries only if explicitly associated with this mod; shared entries stay external.
         self.apply(s,'Импорт установленного: '+name,adopt_owned={k:v for k,v in auto.items() if v.lstrip('*')[6:] in files and v.lstrip('*')!='res://mods/modloader.gd'})
     def toggle(self,mid,enabled,allow=False):
-        s=self.clone(); s['active']=[x for x in s['active'] if x!=mid];
-        if enabled: s['active'].append(mid)
+        s=self.clone(); self.set_mod(s,mid,enabled)
         self.apply(s,('Включён: ' if enabled else 'Отключён: ')+s['mods'][mid]['name'],allow)
-    def remove(self,mid,allow=False):
-        s=self.clone(); name=s['mods'].pop(mid)['name']; s['active']=[x for x in s['active'] if x!=mid]
+    @staticmethod
+    def forget(s,mid):
+        s['mods'].pop(mid); s['manual_active']=[x for x in s['manual_active'] if x!=mid]
         for c in s['collections'].values():
             c['mods']=[x for x in c['mods'] if x!=mid]
             if 'active' in c: c['active']=[x for x in c['active'] if x!=mid]
+        Manager.effective(s)
+    def remove(self,mid,allow=False):
+        s=self.clone(); name=s['mods'][mid]['name']; self.forget(s,mid)
         self.apply(s,'Удалён: '+name,allow)
     def save_collection(self,name,description,ids):
-        s=self.clone(); cid=uuid.uuid4().hex; s['collections'][cid]={'name':name.strip() or 'Коллекция','description':description,'version':'1.0','mods':[x for x in dict.fromkeys(ids) if x in s['mods']],'active':[x for x in s['active'] if x in ids]}; self.save(s); return cid
+        s=self.clone(); cid=uuid.uuid4().hex; chosen=[x for x in dict.fromkeys(ids) if x in s['mods']]; active=[x for x in s['active'] if x in chosen]
+        s['collections'][cid]={'name':name.strip() or 'Коллекция','description':description,'version':'1.0','mods':chosen,'active':active}
+        if active:
+            s['enabled_collections'].append(cid); s['manual_active']=[x for x in s['manual_active'] if x not in active]
+        report('Сохранение коллекции',0,1,False); self.save(s); return cid
     def activate(self,cid,allow=False):
-        s=self.clone(); c=s['collections'][cid]; s['active']=list(c.get('active',c['mods'])); self.apply(s,'Коллекция: '+c['name'],allow)
+        # Backwards-compatible exclusive activation for existing callers.
+        s=self.clone(); s['manual_active']=[]; s['enabled_collections']=[cid]; self.effective(s); self.apply(s,'Коллекция: '+s['collections'][cid]['name'],allow)
+    def collection_toggle(self,cid,enabled,allow=False):
+        s=self.clone(); c=s['collections'][cid]; s['enabled_collections']=[x for x in s['enabled_collections'] if x!=cid]
+        if enabled:
+            s['enabled_collections'].append(cid); s['manual_active']=[x for x in s['manual_active'] if x not in c.get('active',c['mods'])]
+        self.effective(s); self.apply(s,'Коллекция: '+c['name'],allow)
+    def collection_disable_all(self,allow=False):
+        s=self.clone(); s['enabled_collections']=[]; self.effective(s); self.apply(s,'Все коллекции отключены',allow)
+    def collection_rename(self,cid,name):
+        s=self.clone(); s['collections'][cid]['name']=name.strip() or 'Коллекция'; report('Сохранение коллекции',0,1,False); self.save(s)
+    def collection_remove(self,cid,allow=False):
+        s=self.clone(); name=s['collections'].pop(cid)['name']; s['enabled_collections']=[x for x in s['enabled_collections'] if x!=cid]; self.effective(s); self.apply(s,'Коллекция удалена: '+name,allow)
+    def changes(self):
+        self.require(); result={}; owners=defaultdict(list)
+        for mid in self.state['active']:
+            for rel in self.state['mods'][mid]['files']: owners[rel].append(mid)
+        applied=self.state['applied']
+        for i,(rel,h) in enumerate(applied.items(),1):
+            report('Сверка файлов игры',i-1,len(applied))
+            p=target(self.game,rel)
+            if not p.is_file(): actual=None
+            else:
+                st=p.stat(); stamp=(st.st_size,st.st_mtime_ns,st.st_ctime_ns); cached=self._hash_cache.get(rel)
+                if cached and cached[0]==stamp: actual=cached[1]
+                else:
+                    actual=sha(p.read_bytes()); self._hash_cache[rel]=(stamp,actual)
+            if actual!=h:
+                for mid in owners[rel] or ['@loader']:
+                    result.setdefault(mid,[]).append({'path':rel,'kind':'missing' if actual is None else 'changed'})
+        return result
+    def reconcile(self,mid,choice,allow=False):
+        self.require(); s=self.clone(); mod=s['mods'].get(mid); paths=set(mod['files']) if mod else {'mods/modloader.gd'} if mid=='@loader' else set()
+        if not paths: raise ValueError('Мод не найден')
+        drift={}
+        for rel in paths & self.state['applied'].keys():
+            actual=self.put(read(target(self.game,rel)))
+            if actual!=self.state['applied'][rel]: drift[rel]=actual
+        if not drift: return
+        if choice=='restore':
+            self.apply(s,'Восстановление файлов',allow,drift=drift); return
+        if mod is None: raise ValueError('Общий загрузчик можно только восстановить')
+        others={r for x in s['active'] if x!=mid for r in s['mods'][x]['files']}
+        if others.intersection(drift): raise ValueError('Изменены общие файлы. Сначала восстановите их или отключите зависимые моды.')
+        if choice=='import':
+            if any(h is None for h in drift.values()): raise ValueError('Удалённые файлы нельзя импортировать. Выберите отключение или восстановление.')
+            mod['files'].update(drift)
+        elif choice in ('accept','remove'):
+            if choice=='remove': self.forget(s,mid)
+            else: self.set_mod(s,mid,False)
+            # Respect the current disk state for the explicitly reconciled files.
+            s['baseline'].update(drift)
+        else: raise ValueError('Неизвестное действие')
+        self.apply(s,'Синхронизация: '+mod['name'],allow,drift=drift)
     def export(self,cid,path,setup=None):
         c=self.state['collections'][cid]; mods={x:self.state['mods'][x] for x in c['mods']}; hashes={h for m in mods.values() for h in m['files'].values()}; modern=Path(path).suffix.lower()=='.spmm'
         manifest={'format':2 if modern else 1,'collection':c,'mods':mods}
@@ -486,14 +621,15 @@ class Manager:
             mid=next((k for k,v in s['mods'].items() if v['name'].casefold()==str(mod['name']).casefold()),uuid.uuid4().hex); ids[oldid]=mid; s['mods'][mid]={'name':str(mod['name']),'source':'Коллекция','files':files,'autoload':auto}
         c=m['collection']; cid=uuid.uuid4().hex; chosen=[ids[x] for x in c['mods']]; active=[ids[x] for x in c.get('active',c['mods'])]
         if not set(active)<=set(chosen): raise ValueError('Некорректный состав коллекции')
-        s['collections'][cid]={'name':str(c['name']),'description':str(c.get('description','')),'version':str(c.get('version','1.0')),'mods':chosen,'active':active}; s['active']=active; self.apply(s,'Импорт: '+str(c['name']),allow)
+        s['collections'][cid]={'name':str(c['name']),'description':str(c.get('description','')),'version':str(c.get('version','1.0')),'mods':chosen,'active':active}; s['manual_active']=[]; s['enabled_collections']=[cid]; s['active']=active; self.apply(s,'Импорт: '+str(c['name']),allow)
     def backups(self): return sorted((self.work/'backups').glob('*.json'),reverse=True)
     def restore(self,name):
         if not re.fullmatch(r'[\w-]+\.json',name) or not self.backups() or self.backups()[0].name!=name: raise ValueError('Можно откатить только последнюю операцию')
         b=json.loads((self.work/'backups'/name).read_text('utf-8')); before={rel:self.put(read(target(self.game,rel))) for rel in b['before']}; j=self.work/'pending.json'; atomic(j,jbytes({'before':before,'old':self.state}))
         try:
+            report('Восстановление резервной копии',0,len(b['before']),False)
             for rel,h in b['before'].items(): atomic(target(self.game,rel),self.blob(h))
-            self.save(b['old']); j.unlink(); (self.work/'backups'/name).unlink()
+            self.save(self.migrate(b['old'])); self._hash_cache.clear(); j.unlink(); (self.work/'backups'/name).unlink()
         except Exception: self.recover(); raise
     def status(self):
         if not self.game: return {'game':None,'mods':[],'collections':[],'external':[],'backups':[],'log':[],'startup_error':self.startup_error}
@@ -502,4 +638,4 @@ class Manager:
         except Exception as e: autoload={}; err=str(e)
         managed={p.split('/')[1].casefold() for m in self.state['mods'].values() for p in m['files'] if p.startswith('mods/')}; directory=self.game/'mods'
         external=[p.name for p in directory.iterdir() if p.name.casefold() not in managed] if directory.is_dir() else []
-        return {'game':str(self.game),'mods':[{'id':k,'name':v['name'],'source':v['source'],'count':len(v['files']),'files':list(v['files']),'autoload':v['autoload'],'enabled':k in self.state['active']} for k,v in self.state['mods'].items()], 'collections':[{'id':k,**v} for k,v in self.state['collections'].items()], 'external':external,'backups':[x.name for x in self.backups()],'log':self.state['log'][::-1],'autoload':autoload,'cfg_error':err}
+        return {'game':str(self.game),'mods':[{'id':k,'name':v['name'],'source':v['source'],'count':len(v['files']),'files':list(v['files']),'autoload':v['autoload'],'enabled':k in self.state['active']} for k,v in self.state['mods'].items()], 'collections':[{'id':k,**v,'enabled':k in self.state['enabled_collections']} for k,v in self.state['collections'].items()], 'external':external,'backups':[x.name for x in self.backups()],'log':self.state['log'][::-1],'autoload':autoload,'cfg_error':err,'changes':self.changes()}
