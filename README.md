@@ -52,3 +52,7 @@
 ## v0.1.5
 
 Первичное сканирование и поиск Steam выполняются в отдельном потоке, UI получает прогресс через короткие запросы. Проценты отражают обработанные элементы текущего этапа; до определения количества показывается неопределённый прогресс. Для записей, которые SP Mod Loader добавил в свой блок из mod.json, отключение коллекции удаляет только точную запись, если соответствующий управляемый файл действительно удаляется. Для аналогичной ручной записи требуется подтверждение. Общие файлы, сторонние записи и откат сохранены. Проверка на Windows и в игре необходима.
+
+## v0.1.6
+
+Loopback-only HTTP transport instead of synchronous WebView JS/DOM bridge. Startup shows saved records, real monotonic scan counts, and nonblocking navigation. Persistent scan cache; manual verification forces rehashing. Cancellation is cooperative. Native Windows WebView smoke test checks progress, navigation and Win32 message responsiveness with synthetic data. No Nexus integration.
