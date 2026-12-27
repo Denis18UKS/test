@@ -26,7 +26,7 @@ class Test015(unittest.TestCase):
         text+='[rendering]\nfoo=3\n'; self.cfg.write_text(text); return self.cfg.read_bytes()
     def test_collection_disable_generated(self):
         a=self.shop(); cid=self.m.save_collection('One','',[a]); old=self.cfgwrite()
-        self.m.collection_toggle(cid,False); self.assertFalse((self.game/'mods/ShopRework/start.gd').exists()); self.assertNotIn('ShopReworkStart',entries(self.cfg.read_bytes())); self.assertIn('Other',entries(self.cfg.read_bytes())); self.assertIn(b'[rendering]\nfoo=3',self.cfg.read_bytes())
+        self.m.collection_toggle(cid,False); self.assertFalse((self.game/'mods/ShopRework/start.gd').exists()); self.assertNotIn('ShopReworkStart',entries(self.cfg.read_bytes())); self.assertIn('Other',entries(self.cfg.read_bytes())); self.assertIn('[rendering]\nfoo=3',self.cfg.read_text())
         self.m.restore(self.m.backups()[0].name); self.assertEqual(self.cfg.read_bytes(),old); self.assertTrue((self.game/'mods/ShopRework/start.gd').exists())
         self.m.collection_toggle(cid,False); self.m.collection_toggle(cid,True); self.assertTrue((self.game/'mods/ShopRework/start.gd').exists())
     def test_shared_collection_keeps_entry(self):
