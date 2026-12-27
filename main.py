@@ -6,7 +6,7 @@ HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPMod
 SAFE_MODE='--safe-mode' in sys.argv
 HOME.mkdir(parents=True,exist_ok=True)
 logging.basicConfig(filename=str(HOME/'startup.log'),level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',encoding='utf-8')
-logging.info('Starting SPMM 0.1.4; safe_mode=%s',SAFE_MODE)
+logging.info('Starting SPMM 0.1.5; safe_mode=%s',SAFE_MODE)
 trace_file=open(HOME/'startup-trace.log','w',encoding='utf-8')
 faulthandler.dump_traceback_later(30,file=trace_file)
 import webview
@@ -29,11 +29,13 @@ def detect():
                 except OSError: pass
     roots += [Path(os.environ.get('ProgramFiles(x86)','C:/Program Files (x86)'))/'Steam',Path.home()/'.steam/steam']
     libraries=set(roots)
-    for r in roots:
+    for i,r in enumerate(roots,1):
+        report('Поиск библиотек Steam: '+str(r),i-1,len(roots))
         f=r/'steamapps/libraryfolders.vdf'
         if f.is_file():
             for p in re.findall(r'"path"\s*"([^"\n]+)"',f.read_text('utf-8',errors='replace')): libraries.add(Path(p.replace('\\\\','\\')))
-    for r in libraries:
+    for i,r in enumerate(sorted(libraries,key=str),1):
+        report('Поиск папки игры: '+str(r),i-1,len(libraries))
         common=r/'steamapps/common'
         if common.is_dir():
             for p in common.iterdir():
@@ -58,12 +60,31 @@ def guarded(fn):
     run.__name__=fn.__name__; return run
 
 class Api:
-    def __init__(self): self._m=None; self.lock=threading.Lock(); self.window=None; self.cancel_event=threading.Event(); self._progress={"active":False}; self._committing=False
+    def __init__(self): self._m=None; self.lock=threading.Lock(); self.window=None; self.cancel_event=threading.Event(); self._progress={"active":False}; self._committing=False; self._scan_lock=threading.Lock(); self._scan=None
     def _report(self,stage,done,total,cancellable):
         if not cancellable: self._committing=True
         can_cancel=cancellable and not self._committing
         self._progress={"stage":stage,"done":done,"total":total,"cancellable":can_cancel,"active":True}
         if can_cancel and self.cancel_event.is_set(): raise Cancelled("Отменено")
+    def start_scan(self,method):
+        # Return immediately; never occupy a PyWebView bridge call during scanning.
+        if method not in ('status','locate'): return {'ok':False,'error':'Неизвестная операция'}
+        with self._scan_lock:
+            if self._scan is not None: return {'ok':False,'error':'Сканирование уже выполняется'}
+            self._scan={'done':False,'result':None}
+        def worker():
+            try: result=getattr(self,method)()
+            except Exception as e: result={'ok':False,'error':str(e)}
+            with self._scan_lock: self._scan={'done':True,'result':result}
+        threading.Thread(target=worker,daemon=True,name='spmm-scan').start()
+        return {'ok':True}
+    def scan_poll(self):
+        with self._scan_lock:
+            if self._scan is None: return {'done':True,'result':{'ok':False,'error':'Сканирование не запущено'}}
+            if self._scan['done']:
+                result=self._scan['result']; self._scan=None
+                return {'done':True,'result':result}
+        return {'done':False,'progress':dict(self._progress)}
     def progress(self): return dict(self._progress)
     def cancel_operation(self):
         if self._progress.get("cancellable"): self.cancel_event.set(); return True
