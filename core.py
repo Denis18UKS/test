@@ -371,7 +371,10 @@ class Manager:
             self.state=json.loads(self.statefile.read_text('utf-8')) if self.statefile.exists() else {'mods':{},'active':[],'baseline':{},'owned':{},'applied':{},'collections':{},'log':[]}
             report('Загрузка библиотеки',1,1)
             self.recover(); self.migrate(self.state); self._hash_cache.clear()
-            atomic(self.settings,jbytes({'game':str(p)})); self.startup_error=None
+            self._load_scan_cache()
+            settings=jbytes({'game':str(p)})
+            if read(self.settings)!=settings: atomic(self.settings,settings)
+            self.startup_error=None
         except Exception as e:
             self.game=None; self.startup_error=str(e); raise
     @staticmethod
@@ -609,27 +612,46 @@ class Manager:
         s=self.clone(); s['collections'][cid]['name']=name.strip() or 'Коллекция'; report('Сохранение коллекции',0,1,False); self.save(s)
     def collection_remove(self,cid,allow=False):
         s=self.clone(); name=s['collections'].pop(cid)['name']; s['enabled_collections']=[x for x in s['enabled_collections'] if x!=cid]; self.effective(s); self.apply(s,'Коллекция удалена: '+name,allow)
-    def changes(self):
+    def _load_scan_cache(self):
+        # Read-only optimization. Every mutation still independently checks real bytes.
+        try:
+            data=json.loads((self.work/'scan-cache-v1.json').read_text('utf-8'))
+            if data.get('version')!=1: return
+            self._hash_cache={rel:(tuple(v[0]),v[1]) for rel,v in data.get('hashes',{}).items()
+                              if rel in self.state['applied'] and len(v[0])==5 and re.fullmatch(r'[a-f0-9]{64}',v[1])}
+        except (OSError,ValueError,TypeError,KeyError,AttributeError): self._hash_cache={}
+    def _save_scan_cache(self):
+        try:
+            data={'version':1,'hashes':{rel:v for rel,v in self._hash_cache.items() if rel in self.state['applied']}}
+            path=self.work/'scan-cache-v1.json'; content=jbytes(data)
+            if read(path)!=content: atomic(path,content)
+        except OSError: pass
+    def changes(self, force=False, on_file=None):
         self.require(); result={}; owners=defaultdict(list)
         for mid in self.state['active']:
             for rel in self.state['mods'][mid]['files']: owners[rel].append(mid)
         applied=self.state['applied']
         for i,(rel,h) in enumerate(applied.items(),1):
             report('Сверка файлов игры: '+rel,i-1,len(applied))
+            if on_file: on_file(i-1,rel,False)
             p=target(self.game,rel)
-            if not p.is_file(): actual=None
+            if not p.is_file(): actual=None; self._hash_cache.pop(rel,None)
             else:
-                st=p.stat(); stamp=(st.st_size,st.st_mtime_ns,st.st_ctime_ns); cached=self._hash_cache.get(rel)
-                if cached and cached[0]==stamp: actual=cached[1]
+                st=p.stat(); stamp=(st.st_size,st.st_mtime_ns,st.st_ctime_ns,st.st_ino,st.st_dev); cached=self._hash_cache.get(rel)
+                if not force and cached and cached[0]==stamp: actual=cached[1]
                 else:
                     digest=hashlib.sha256()
                     with p.open('rb') as f:
                         for chunk in iter(lambda:f.read(1024*1024),b''):
                             report('Сверка файлов игры: '+rel,i-1,len(applied)); digest.update(chunk)
-                    actual=digest.hexdigest(); self._hash_cache[rel]=(stamp,actual)
+                    actual=digest.hexdigest()
+                    after=p.stat()
+                    if (after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_ino,after.st_dev)==stamp: self._hash_cache[rel]=(stamp,actual)
+                    else: self._hash_cache.pop(rel,None)
             if actual!=h:
                 for mid in owners[rel] or ['@loader']:
                     result.setdefault(mid,[]).append({'path':rel,'kind':'missing' if actual is None else 'changed'})
+            if on_file: on_file(i,rel,True)
         report('Сверка файлов игры завершена',len(applied),len(applied))
         return result
     def reconcile(self,mid,choice,allow=False):
@@ -690,20 +712,40 @@ class Manager:
             for rel,h in b['before'].items(): atomic(target(self.game,rel),self.blob(h))
             self.save(self.migrate(b['old'])); self._hash_cache.clear(); j.unlink(); (self.work/'backups'/name).unlink()
         except Exception: self.recover(); raise
-    def status(self):
+    def snapshot(self):
+        """Library-only view; safe to display before touching any installed mod files."""
         if not self.game: return {'game':None,'mods':[],'collections':[],'external':[],'backups':[],'log':[],'startup_error':self.startup_error}
+        return {'game':str(self.game),'mods':[{'id':k,'name':v['name'],'source':v['source'],'count':len(v['files']),'files':list(v['files']),'autoload':v['autoload'],'enabled':k in self.state['active']} for k,v in self.state['mods'].items()], 'collections':[{'id':k,**v,'enabled':k in self.state['enabled_collections']} for k,v in self.state['collections'].items()], 'external':[],'backups':[],'log':self.state['log'][::-1],'autoload':{},'changes':{},'unverified':True}
+    def status(self, force=False, scan_progress=None, preview=None):
+        result=self.snapshot()
+        if preview: preview(dict(result))
+        if not self.game: return result
         cfg=read(target(self.game,'override.cfg')); err=None
         try: autoload=entries(cfg)
         except Exception as e: autoload={}; err=str(e)
         report('Поиск установленных модов')
         managed=set(); mods=list(self.state['mods'].values()); directory=self.game/'mods'
+        disk=list(directory.iterdir()) if directory.is_dir() else []
+        files=len(self.state['applied']); mod_total=len(mods)+len(disk); total=mod_total+files+1
+        def scan(stage,done,mods_done,files_done,item=''):
+            if scan_progress: scan_progress(stage,done,total,mods_done,mod_total,files_done,files,item)
+        scan('Индекс библиотеки',0,0,0)
         for i,m in enumerate(mods,1):
             report('Индекс библиотеки: '+m['name'],i-1,len(mods))
+            scan('Индекс библиотеки',i-1,i-1,0,m['name'])
             managed.update(p.split('/')[1].casefold() for p in m['files'] if p.startswith('mods/'))
-        disk=list(directory.iterdir()) if directory.is_dir() else []
+            scan('Индекс библиотеки',i,i,0,m['name'])
         external=[]
         for i,p in enumerate(disk,1):
             report('Поиск модов: '+p.name,i-1,len(disk))
+            scan('Поиск модов в папке игры',len(mods)+i-1,len(mods)+i-1,0,p.name)
             if p.name.casefold() not in managed: external.append(p.name)
+            scan('Поиск модов в папке игры',len(mods)+i,len(mods)+i,0,p.name)
         report('Поиск модов завершён',len(disk),len(disk))
-        return {'game':str(self.game),'mods':[{'id':k,'name':v['name'],'source':v['source'],'count':len(v['files']),'files':list(v['files']),'autoload':v['autoload'],'enabled':k in self.state['active']} for k,v in self.state['mods'].items()], 'collections':[{'id':k,**v,'enabled':k in self.state['enabled_collections']} for k,v in self.state['collections'].items()], 'external':external,'backups':[x.name for x in self.backups()],'log':self.state['log'][::-1],'autoload':autoload,'cfg_error':err,'changes':self.changes()}
+        def file_progress(done,rel,complete): scan('Проверка файлов игры',mod_total+done,mod_total,done,rel)
+        changes=self.changes(force=force,on_file=file_progress)
+        scan('Сохранение результата проверки',total-1,mod_total,files)
+        self._save_scan_cache()
+        result.update(external=external,backups=[x.name for x in self.backups()],autoload=autoload,cfg_error=err,changes=changes,unverified=False)
+        scan('Сканирование завершено',total,mod_total,files)
+        return result
