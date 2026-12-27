@@ -23,7 +23,7 @@ async function call(method,...args){
  const showProgress=p=>{if(!live)return;$('#elapsed').textContent=Math.floor((Date.now()-started)/1000)+' с';if(p.active){
    const key=JSON.stringify(p);if(key!==lastKey){lastProgress=Date.now();lastKey=key}
    $('#stage').textContent=p.stage;$('#cancelOp').disabled=!p.cancellable;
-   if(p.total>0&&(!isScan||p.mods_total!==undefined)){let pc=Math.min(100,Math.floor(p.done/p.total*100));$('#opProgress').value=pc;$('#progressText').textContent=pc+'% · '+p.done.toLocaleString()+' / '+p.total.toLocaleString()+' операций'}else if(!isScan&&p.total>0){$('#opProgress').value=Math.floor(p.done/p.total*100);$('#progressText').textContent=p.done+' / '+p.total}else{$('#opProgress').value=0;$('#progressText').textContent='Подготовка: количество элементов пока неизвестно'}
+   if(p.total>0&&(!isScan||p.mods_total!==undefined)){let pc=Math.min(100,Math.floor(p.done*100/p.total));$('#opProgress').value=pc;$('#progressText').textContent=pc+'% · '+p.done.toLocaleString()+' / '+p.total.toLocaleString()+' операций'}else if(!isScan&&p.total>0){$('#opProgress').value=Math.floor(p.done*100/p.total);$('#progressText').textContent=p.done+' / '+p.total}else{$('#opProgress').value=0;$('#progressText').textContent='Подготовка: количество элементов пока неизвестно'}
    if(p.mods_total!==undefined)$('#scanCounts').textContent=`Моды / папки: ${p.mods_done} / ${p.mods_total} · Файлы: ${p.files_done} / ${p.files_total}`;
    $('#currentItem').textContent=p.item||'';
    if(Date.now()-lastProgress>15000)$('#currentItem').textContent=(p.item||'')+' · Длительная операция: '+Math.floor((Date.now()-lastProgress)/1000)+' с';
