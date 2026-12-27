@@ -456,7 +456,7 @@ class Manager:
             for key,val in manifest_autoloads(self.blob(h),manifest.rsplit('/',1)[0]).items():
                 rel=val.lstrip('*')[6:]
                 if current_entries.get(key)!=val or key in desired or rel not in old['applied'] or rel in layers or writes.get(rel,'unchanged') is not None: continue
-                if generated.get(key)!=val:
+                if generated.get(key)!=val and ownership.get(key)!=val:
                     message=f'Конфликт файлов; запись {key} вручную ссылается на отключаемый мод: {rel}. Удалить эту запись из override.cfg?'
                     if not permitted(message): raise ValueError(message)
                 ownership[key]=val
