@@ -6,12 +6,12 @@ HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPMod
 SAFE_MODE='--safe-mode' in sys.argv
 HOME.mkdir(parents=True,exist_ok=True)
 logging.basicConfig(filename=str(HOME/'startup.log'),level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',encoding='utf-8')
-logging.info('Starting SPMM 0.1.3; safe_mode=%s',SAFE_MODE)
+logging.info('Starting SPMM 0.1.4; safe_mode=%s',SAFE_MODE)
 trace_file=open(HOME/'startup-trace.log','w',encoding='utf-8')
 faulthandler.dump_traceback_later(30,file=trace_file)
 import webview
 from webview.dom import DOMEventHandler
-from core import Manager, prepare, archive_files
+from core import Manager, prepare, archive_files, operation_progress, Cancelled, report
 from bundle import make_bundle
 logging.info('Imports complete')
 
@@ -43,15 +43,31 @@ def detect():
 def guarded(fn):
     @wraps(fn)
     def run(self,*a):
+        if not self.lock.acquire(blocking=False): return {'ok':False,'error':'Другая операция уже выполняется.'}
         try:
-            with self.lock:
-                logging.info('Begin %s',fn.__name__); result=fn(self,*a); logging.info('End %s',fn.__name__); return {'ok':True,'data':result}
+            self.cancel_event.clear(); self._committing=False
+            self._progress={'stage':'Подготовка: '+fn.__name__,'done':0,'total':0,'cancellable':True,'active':True}
+            logging.info('Begin %s',fn.__name__)
+            with operation_progress(self._report): result=fn(self,*a)
+            logging.info('End %s',fn.__name__); return {'ok':True,'data':result}
+        except Cancelled: return {'ok':False,'error':'Операция отменена; незавершённые изменения восстановлены.'}
         except Exception as e:
             logging.exception('Failed %s',fn.__name__); return {'ok':False,'error':str(e)}
+        finally:
+            self._progress={'active':False}; self.lock.release()
     run.__name__=fn.__name__; return run
 
 class Api:
-    def __init__(self): self._m=None; self.lock=threading.RLock(); self.window=None
+    def __init__(self): self._m=None; self.lock=threading.Lock(); self.window=None; self.cancel_event=threading.Event(); self._progress={"active":False}; self._committing=False
+    def _report(self,stage,done,total,cancellable):
+        if not cancellable: self._committing=True
+        can_cancel=cancellable and not self._committing
+        self._progress={"stage":stage,"done":done,"total":total,"cancellable":can_cancel,"active":True}
+        if can_cancel and self.cancel_event.is_set(): raise Cancelled("Отменено")
+    def progress(self): return dict(self._progress)
+    def cancel_operation(self):
+        if self._progress.get("cancellable"): self.cancel_event.set(); return True
+        return False
     def _manager(self):
         if self._m is None:
             logging.info('Loading manager state'); self._m=Manager(HOME,autoload=not SAFE_MODE); logging.info('Manager state loaded')
@@ -76,7 +92,8 @@ class Api:
     def inspect(self,path):
         if str(path).lower().endswith(('.spcollection','.spmm')): return {'collection':True,'path':path,'name':Path(path).stem}
         files,auto,loose,extras=prepare(path); self._manager().require(); existing=[]
-        for rel,data in files.items():
+        for i,(rel,data) in enumerate(files.items(),1):
+            report("Сравнение с установленными файлами",i-1,len(files))
             p=self._manager().game/rel
             if p.is_file() and p.read_bytes()!=data: existing.append(rel)
         return {'path':path,'name':Path(path).stem,'files':list(files),'autoload':auto,'loose':loose,'extras':extras,'existing':existing}
@@ -92,6 +109,16 @@ class Api:
     def save_collection(self,name,description,ids): self._manager().save_collection(name,description,ids); return self._manager().status()
     @guarded
     def activate(self,cid,allow): self._manager().activate(cid,allow); return self._manager().status()
+    @guarded
+    def collection_toggle(self,cid,enabled,allow): self._manager().collection_toggle(cid,enabled,allow); return self._manager().status()
+    @guarded
+    def collection_disable_all(self,allow): self._manager().collection_disable_all(allow); return self._manager().status()
+    @guarded
+    def collection_rename(self,cid,name): self._manager().collection_rename(cid,name); return self._manager().status()
+    @guarded
+    def collection_remove(self,cid,allow): self._manager().collection_remove(cid,allow); return self._manager().status()
+    @guarded
+    def reconcile(self,mid,choice,allow): self._manager().reconcile(mid,choice,allow); return self._manager().status()
     @guarded
     def startup_collection(self):
         return next((str(Path(x).resolve()) for x in sys.argv[1:] if x.lower().endswith(('.spmm','.spcollection')) and Path(x).is_file()),None)
