@@ -1,18 +1,19 @@
 from pathlib import Path
-import os, sys, json, re, threading, subprocess, tempfile, logging, faulthandler
+import os, sys, json, re, threading, subprocess, tempfile, logging, faulthandler, time
 from functools import wraps
 BASE=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
-HOME=Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPModManager'
+SMOKE_MODE='--ui-smoke' in sys.argv
+SMOKE_TMP=tempfile.TemporaryDirectory(prefix='spmm-ui-test-') if SMOKE_MODE else None
+HOME=Path(SMOKE_TMP.name)/'home' if SMOKE_MODE else Path(os.environ.get('LOCALAPPDATA',str(Path.home()/'.local/share')))/'SPModManager'
 SAFE_MODE='--safe-mode' in sys.argv
 HOME.mkdir(parents=True,exist_ok=True)
 logging.basicConfig(filename=str(HOME/'startup.log'),level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',encoding='utf-8')
-logging.info('Starting SPMM 0.1.5; safe_mode=%s',SAFE_MODE)
+logging.info('Starting SPMM 0.1.6; safe_mode=%s',SAFE_MODE)
 trace_file=open(HOME/'startup-trace.log','w',encoding='utf-8')
 faulthandler.dump_traceback_later(30,file=trace_file)
-import webview
-from webview.dom import DOMEventHandler
 from core import Manager, prepare, archive_files, operation_progress, Cancelled, report
 from bundle import make_bundle
+from local_ui import LocalUI
 logging.info('Imports complete')
 
 def detect():
@@ -47,7 +48,7 @@ def guarded(fn):
     def run(self,*a):
         if not self.lock.acquire(blocking=False): return {'ok':False,'error':'Другая операция уже выполняется.'}
         try:
-            self.cancel_event.clear(); self._committing=False
+            self.cancel_event.clear(); self._committing=False; self._scan_metrics=None
             self._progress={'stage':'Подготовка: '+fn.__name__,'done':0,'total':0,'cancellable':True,'active':True}
             logging.info('Begin %s',fn.__name__)
             with operation_progress(self._report): result=fn(self,*a)
@@ -60,20 +61,28 @@ def guarded(fn):
     run.__name__=fn.__name__; return run
 
 class Api:
-    def __init__(self): self._m=None; self.lock=threading.Lock(); self.window=None; self.cancel_event=threading.Event(); self._progress={"active":False}; self._committing=False; self._scan_lock=threading.Lock(); self._scan=None
+    def __init__(self): self._m=None; self.lock=threading.Lock(); self.window=None; self.cancel_event=threading.Event(); self._progress={"active":False}; self._committing=False; self._scan_lock=threading.Lock(); self._scan=None; self._scan_preview=None; self._scan_metrics=None
     def _report(self,stage,done,total,cancellable):
         if not cancellable: self._committing=True
         can_cancel=cancellable and not self._committing
         self._progress={"stage":stage,"done":done,"total":total,"cancellable":can_cancel,"active":True}
+        if self._scan_metrics is not None:
+            self._progress.update(self._scan_metrics); self._progress['cancellable']=can_cancel
         if can_cancel and self.cancel_event.is_set(): raise Cancelled("Отменено")
-    def start_scan(self,method):
+    def _scan_report(self,stage,done,total,mods_done,mods_total,files_done,files_total,item):
+        self._scan_metrics={'stage':stage,'done':done,'total':total,'mods_done':mods_done,'mods_total':mods_total,'files_done':files_done,'files_total':files_total,'item':item}
+        self._report(stage,done,total,True)
+        if SMOKE_MODE and stage=='Проверка файлов игры': time.sleep(.035)
+    def _preview(self,result):
+        with self._scan_lock: self._scan_preview={**result,'safe_mode':SAFE_MODE}
+    def start_scan(self,method,force=False):
         # Return immediately; never occupy a PyWebView bridge call during scanning.
         if method not in ('status','locate'): return {'ok':False,'error':'Неизвестная операция'}
         with self._scan_lock:
             if self._scan is not None: return {'ok':False,'error':'Сканирование уже выполняется'}
-            self._scan={'done':False,'result':None}
+            self._scan={'done':False,'result':None}; self._scan_preview=None
         def worker():
-            try: result=getattr(self,method)()
+            try: result=getattr(self,method)(force)
             except Exception as e: result={'ok':False,'error':str(e)}
             with self._scan_lock: self._scan={'done':True,'result':result}
         threading.Thread(target=worker,daemon=True,name='spmm-scan').start()
@@ -82,9 +91,10 @@ class Api:
         with self._scan_lock:
             if self._scan is None: return {'done':True,'result':{'ok':False,'error':'Сканирование не запущено'}}
             if self._scan['done']:
-                result=self._scan['result']; self._scan=None
+                result=self._scan['result']; self._scan=None; self._scan_preview=None
                 return {'done':True,'result':result}
-        return {'done':False,'progress':dict(self._progress)}
+            preview=self._scan_preview; self._scan_preview=None
+        return {'done':False,'progress':dict(self._progress),'preview':preview}
     def progress(self): return dict(self._progress)
     def cancel_operation(self):
         if self._progress.get("cancellable"): self.cancel_event.set(); return True
@@ -94,20 +104,22 @@ class Api:
             logging.info('Loading manager state'); self._m=Manager(HOME,autoload=not SAFE_MODE); logging.info('Manager state loaded')
         return self._m
     @guarded
-    def status(self):
-        result=self._manager().status(); result['safe_mode']=SAFE_MODE; faulthandler.cancel_dump_traceback_later(); return result
+    def status(self,force=False):
+        result=self._manager().status(force=force,scan_progress=self._scan_report,preview=self._preview); result['safe_mode']=SAFE_MODE; faulthandler.cancel_dump_traceback_later(); return result
     @guarded
-    def locate(self):
+    def locate(self,force=False):
         p=detect()
         if not p: raise ValueError('Steam-библиотека с игрой не найдена. Укажите папку вручную.')
-        self._manager().set_game(p); return self._manager().status()
+        self._manager().set_game(p); return self._manager().status(force=force,scan_progress=self._scan_report,preview=self._preview)
     @guarded
     def choose_game(self):
+        import webview
         p=self.window.create_file_dialog(webview.FileDialog.FOLDER)
         if p: self._manager().set_game(p[0])
         return self._manager().status()
     @guarded
     def choose_archives(self):
+        import webview
         return list(self.window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=True,file_types=('Архивы и коллекции (*.zip;*.rar;*.7z;*.spcollection;*.spmm)','Все файлы (*.*)')) or [])
     @guarded
     def inspect(self,path):
@@ -145,6 +157,7 @@ class Api:
         return next((str(Path(x).resolve()) for x in sys.argv[1:] if x.lower().endswith(('.spmm','.spcollection')) and Path(x).is_file()),None)
     @guarded
     def export_collection(self,cid,mode='spmm'):
+        import webview
         extension='.exe' if mode=='exe' else '.spmm'
         p=self.window.create_file_dialog(webview.FileDialog.SAVE,save_filename='collection'+extension,file_types=(('Самоустановка (*.exe)' if mode=='exe' else 'Коллекция (*.spmm)'),))
         if not p: return None
@@ -171,23 +184,24 @@ class Api:
         if not exe: raise ValueError('EXE игры не найден')
         subprocess.Popen([str(exe)],cwd=self._manager().game); return True
 
-def bind(window):
-    def drop(e):
-        data=e.get('dataTransfer') or e.get('domTransfer') or {}; paths=[x.get('pywebviewFullPath') for x in data.get('files',[]) if x.get('pywebviewFullPath')]
-        if paths: window.evaluate_js('window.receiveDrop('+json.dumps(paths,ensure_ascii=True)+')')
-    window.dom.document.events.dragover += DOMEventHandler(lambda e:None,prevent_default=True)
-    window.dom.document.events.dragenter += DOMEventHandler(lambda e:None,prevent_default=True)
-    window.dom.document.events.drop += DOMEventHandler(drop,prevent_default=True)
-
-if __name__=='__main__':
-    api=Api(); window=webview.create_window('SP // Mod Manager',str(BASE/'ui'/'index.html'),js_api=api,width=1220,height=800,min_size=(850,600),background_color='#10141d',text_select=True); api.window=window
-    def loaded():
-        logging.info('Window loaded')
-        try: bind(window)
-        except Exception: logging.exception('Drag and drop initialization failed')
-    window.events.loaded += loaded
-    logging.info('Starting webview')
-    try: webview.start(gui='edgechromium' if sys.platform=='win32' else None,debug=False)
+def run():
+    import webview
+    api=Api()
+    if SMOKE_MODE:
+        from ui_smoke import fixture, watch_native
+        fixture(HOME)
+    server=LocalUI(api,BASE/'ui',smoke=SMOKE_MODE)
+    title='SPMM UI Smoke' if SMOKE_MODE else 'SP // Mod Manager'
+    window=webview.create_window(title,server.url,width=1220,height=800,min_size=(850,600),background_color='#10141d',text_select=True)
+    api.window=window
+    window.events.loaded += lambda: logging.info('Window loaded (local HTTP UI)')
+    logging.info('Starting webview; no JS API/DOM binding on startup')
+    def smoke_watch():
+        if SMOKE_MODE: watch_native(server,window,sys.argv[sys.argv.index('--ui-smoke')+1],title)
+    try: webview.start(smoke_watch if SMOKE_MODE else None,gui='edgechromium' if sys.platform=='win32' else None,debug=False)
     except Exception:
         logging.exception('Webview startup failed'); raise
-    finally: faulthandler.cancel_dump_traceback_later()
+    finally:
+        server.close(); faulthandler.cancel_dump_traceback_later()
+
+if __name__=='__main__': run()
