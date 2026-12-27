@@ -129,6 +129,41 @@ def edit_autoload(raw, key, replacement=None):
         else: out.append(line)
     return (b'\xef\xbb\xbf' if bom else b'')+''.join(out).encode('utf-8')
 
+def manifest_autoloads(data, folder):
+    """Only exact manifest entries pointing within the managed mod folder."""
+    try:
+        obj=json.loads(data or b'{}'); result={}
+        for entry in obj.get('autoloads',[]):
+            name=entry.get('name'); path=entry.get('path')
+            if not isinstance(name,str) or not re.fullmatch(r'[\w.\-]+',name) or not isinstance(path,str): continue
+            path=path.lstrip('*')
+            if not path.startswith('res://'): continue
+            rel=game_rel(path[6:])
+            if rel.startswith(folder+'/'): result[name]='*res://'+rel
+        return result
+    except (ValueError,TypeError,AttributeError): return {}
+
+def managed_block_entries(raw):
+    """Trust only a single well-formed SP Mod Loader block in [autoload]."""
+    txt,_=cfg_decode(raw); sec=''; inside=False; count=0; result={}
+    for line in txt.splitlines():
+        h=SECTION.match(line)
+        if h:
+            if inside: return {}
+            sec=h[1].lower()
+        if line.strip()=='; >>> SP Mod Loader: managed, do not edit':
+            if sec!='autoload' or inside or count: return {}
+            inside=True; count+=1; continue
+        if line.strip()=='; <<< SP Mod Loader':
+            if not inside: return {}
+            inside=False; continue
+        if inside:
+            m=ENTRY.match(line)
+            if m:
+                v=AUTO.match(m[2])
+                if v: result[m[1]]=v[1]
+    return result if count==1 and not inside else {}
+
 def prioritize_modern(raw):
     """Modern loader must precede the mod autoloads; keep all other lines in order."""
     txt,bom=cfg_decode(raw); lines=txt.splitlines(keepends=True); sec=''; first=None; index=None
@@ -316,19 +351,25 @@ def prepare(path, mapping=None, folder=''):
 class Manager:
     def __init__(self,home,autoload=True):
         self.home=Path(home); self.home.mkdir(parents=True,exist_ok=True); self.settings=self.home/'settings.json'; self.game=None; self.startup_error=None; self._hash_cache={}
+        report('Чтение настроек менеджера',0,1)
         if autoload and self.settings.exists():
             try:
                 p=Path(json.loads(self.settings.read_text('utf-8'))['game']); self.set_game(p) if p.is_dir() else None
+            except Cancelled: raise
             except Exception as e:
                 self.game=None; self.startup_error=str(e)
+        report('Чтение настроек менеджера',1,1)
     def set_game(self,p):
+        report('Проверка папки игры')
         p=Path(p).resolve()
         if not p.is_dir() or not (any(x.suffix.lower()=='.pck' for x in p.iterdir() if x.is_file()) or any('standard' in x.name.lower() and x.suffix.lower()=='.exe' for x in p.iterdir())): raise ValueError('Выберите корневую папку игры (EXE или PCK)')
         self.game=p
         try:
             self.work=self.home/'games'/sha(str(p).casefold().encode())[:20]; self.work.mkdir(parents=True,exist_ok=True)
             self.statefile=self.work/'state.json'; self.blobs=self.work/'blobs'; self.blobs.mkdir(exist_ok=True)
+            report('Загрузка библиотеки',0,1)
             self.state=json.loads(self.statefile.read_text('utf-8')) if self.statefile.exists() else {'mods':{},'active':[],'baseline':{},'owned':{},'applied':{},'collections':{},'log':[]}
+            report('Загрузка библиотеки',1,1)
             self.recover(); self.migrate(self.state); self._hash_cache.clear()
             atomic(self.settings,jbytes({'game':str(p)})); self.startup_error=None
         except Exception as e:
@@ -406,6 +447,19 @@ class Manager:
             if rel=='mods/modloader.gd' and base is not None: wanted=base
             elif rel in layers and base is not None and base!=wanted and old['applied'].get(rel)!=wanted and current!=wanted and rel not in drift: conflicts.append(rel)
             writes[rel]=wanted
+        # Modern loader may add manifest autoloads after our original install.
+        # If an exact declared entry would point at a file we are removing, take
+        # ownership only inside its managed block. Never erase unrelated manual entries.
+        generated=managed_block_entries(working); current_entries=entries(working)
+        for manifest,h in old['applied'].items():
+            if not manifest.endswith('/mod.json') or not h or manifest in layers: continue
+            for key,val in manifest_autoloads(self.blob(h),manifest.rsplit('/',1)[0]).items():
+                rel=val.lstrip('*')[6:]
+                if current_entries.get(key)!=val or key in desired or rel not in old['applied'] or rel in layers or writes.get(rel,'unchanged') is not None: continue
+                if generated.get(key)!=val:
+                    message=f'Конфликт файлов; запись {key} вручную ссылается на отключаемый мод: {rel}. Удалить эту запись из override.cfg?'
+                    if not permitted(message): raise ValueError(message)
+                ownership[key]=val
         if conflicts:
             message='Конфликт файлов; требуется явное подтверждение: '+', '.join(sorted(set(conflicts)))
             if not permitted(message): raise ValueError(message)
@@ -561,17 +615,22 @@ class Manager:
             for rel in self.state['mods'][mid]['files']: owners[rel].append(mid)
         applied=self.state['applied']
         for i,(rel,h) in enumerate(applied.items(),1):
-            report('Сверка файлов игры',i-1,len(applied))
+            report('Сверка файлов игры: '+rel,i-1,len(applied))
             p=target(self.game,rel)
             if not p.is_file(): actual=None
             else:
                 st=p.stat(); stamp=(st.st_size,st.st_mtime_ns,st.st_ctime_ns); cached=self._hash_cache.get(rel)
                 if cached and cached[0]==stamp: actual=cached[1]
                 else:
-                    actual=sha(p.read_bytes()); self._hash_cache[rel]=(stamp,actual)
+                    digest=hashlib.sha256()
+                    with p.open('rb') as f:
+                        for chunk in iter(lambda:f.read(1024*1024),b''):
+                            report('Сверка файлов игры: '+rel,i-1,len(applied)); digest.update(chunk)
+                    actual=digest.hexdigest(); self._hash_cache[rel]=(stamp,actual)
             if actual!=h:
                 for mid in owners[rel] or ['@loader']:
                     result.setdefault(mid,[]).append({'path':rel,'kind':'missing' if actual is None else 'changed'})
+        report('Сверка файлов игры завершена',len(applied),len(applied))
         return result
     def reconcile(self,mid,choice,allow=False):
         self.require(); s=self.clone(); mod=s['mods'].get(mid); paths=set(mod['files']) if mod else {'mods/modloader.gd'} if mid=='@loader' else set()
@@ -636,6 +695,15 @@ class Manager:
         cfg=read(target(self.game,'override.cfg')); err=None
         try: autoload=entries(cfg)
         except Exception as e: autoload={}; err=str(e)
-        managed={p.split('/')[1].casefold() for m in self.state['mods'].values() for p in m['files'] if p.startswith('mods/')}; directory=self.game/'mods'
-        external=[p.name for p in directory.iterdir() if p.name.casefold() not in managed] if directory.is_dir() else []
+        report('Поиск установленных модов')
+        managed=set(); mods=list(self.state['mods'].values()); directory=self.game/'mods'
+        for i,m in enumerate(mods,1):
+            report('Индекс библиотеки: '+m['name'],i-1,len(mods))
+            managed.update(p.split('/')[1].casefold() for p in m['files'] if p.startswith('mods/'))
+        disk=list(directory.iterdir()) if directory.is_dir() else []
+        external=[]
+        for i,p in enumerate(disk,1):
+            report('Поиск модов: '+p.name,i-1,len(disk))
+            if p.name.casefold() not in managed: external.append(p.name)
+        report('Поиск модов завершён',len(disk),len(disk))
         return {'game':str(self.game),'mods':[{'id':k,'name':v['name'],'source':v['source'],'count':len(v['files']),'files':list(v['files']),'autoload':v['autoload'],'enabled':k in self.state['active']} for k,v in self.state['mods'].items()], 'collections':[{'id':k,**v,'enabled':k in self.state['enabled_collections']} for k,v in self.state['collections'].items()], 'external':external,'backups':[x.name for x in self.backups()],'log':self.state['log'][::-1],'autoload':autoload,'cfg_error':err,'changes':self.changes()}
