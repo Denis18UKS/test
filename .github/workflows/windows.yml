@@ -1,7 +1,7 @@
 name: SP Mod Manager Windows installer
 on:
   push:
-    branches: [sp-mod-manager-build-0.1.4]
+    branches: [sp-mod-manager-build-0.1.5]
   workflow_dispatch:
 permissions:
   contents: read
