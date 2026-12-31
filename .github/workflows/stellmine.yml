@@ -1,0 +1,62 @@
+name: STELLMINE stage 1
+on:
+  push:
+    branches: [stellmine-stage1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Generate original textures
+        run: python tools/textures.py
+      - name: Wrapper and mod
+        run: |
+          gradle wrapper --gradle-version 8.7
+          .\gradlew.bat build --no-daemon
+      - name: Prepare source-free SDK
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force sdk/src/main/java,sdk/src/main/resources,dist | Out-Null
+          Copy-Item build.gradle,settings.gradle,gradle.properties,gradlew,gradlew.bat,.gitignore sdk
+          Copy-Item gradle sdk -Recurse
+          @'
+          Чистый проект: скопируйте исходники из отдельного архива в src/main.
+          Для генерации текстур выполните python tools/textures.py из исходного проекта.
+          Сборка: .\gradlew.bat build
+          Требуется Java 17.
+          '@ | Set-Content sdk/README.txt -Encoding utf8
+          Push-Location sdk
+          .\gradlew.bat build --no-daemon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          Remove-Item sdk/build,sdk/.gradle -Recurse -Force -ErrorAction SilentlyContinue
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc tools/installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package source
+        shell: pwsh
+        run: |
+          Compress-Archive -Path src,tools,gradle,gradlew,gradlew.bat,build.gradle,settings.gradle,gradle.properties,README.md -DestinationPath dist/STELLMINE-source.zip
+          Copy-Item build/libs/STELLMINE-0.1.0.jar dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: STELLMINE-stage1
+          path: dist/*
+          if-no-files-found: error

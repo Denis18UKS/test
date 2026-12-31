@@ -1,0 +1,23 @@
+{
+  "item.stellmine.start": "Старт",
+  "item.stellmine.stop": "Завершение",
+  "item.stellmine.pause": "Пауза",
+  "item.stellmine.resume": "Продолжить",
+  "item.stellmine.slow": "Замедление",
+  "item.stellmine.fast": "Ускорение",
+  "item.stellmine.galaxy": "Галактика",
+  "item.stellmine.system": "Система",
+  "item.stellmine.planet": "Планета",
+  "item.stellmine.normal": "Обычный вид",
+  "item.stellmine.empire": "Государство",
+  "item.stellmine.lobby": "Лобби",
+  "item.stellmine.ai": "ИИ",
+  "item.stellmine.dlc": "Дополнения",
+  "item.stellmine.save": "Сохранить",
+  "block.stellmine.panel_empire": "Панель: Государство",
+  "block.stellmine.panel_lobby": "Панель: Лобби",
+  "block.stellmine.panel_ai": "Панель: ИИ",
+  "block.stellmine.panel_dlc": "Панель: Дополнения",
+  "block.stellmine.panel_galaxy": "Панель: Галактика",
+  "block.stellmine.panel_start": "Панель: Старт"
+}
