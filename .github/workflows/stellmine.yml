@@ -1,4 +1,4 @@
-name: STELLMINE stage 1
+name: STELLMINE stage 1 hotfix
 on:
   push:
     branches: [stellmine-stage1]
@@ -54,9 +54,9 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path src,tools,gradle,gradlew,gradlew.bat,build.gradle,settings.gradle,gradle.properties,README.md -DestinationPath dist/STELLMINE-source.zip
-          Copy-Item build/libs/STELLMINE-0.1.0.jar dist
+          Copy-Item build/libs/STELLMINE-0.1.1.jar dist
       - uses: actions/upload-artifact@v4
         with:
-          name: STELLMINE-stage1
+          name: STELLMINE-stage1-fix
           path: dist/*
           if-no-files-found: error

@@ -2,6 +2,8 @@ package ru.stellmine.client;
 import ru.stellmine.*;
 import com.google.gson.reflect.TypeToken;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.gui.screen.TitleScreen;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.MinecraftClient;
@@ -20,7 +22,7 @@ public class Client implements ClientModInitializer {
  static Path path(){return MinecraftClient.getInstance().runDirectory.toPath().resolve("config/stellmine/empires.json");}
  static List<Empire> read(){try{return Stellmine.GSON.fromJson(Files.readString(path()),new TypeToken<ArrayList<Empire>>(){}.getType());}catch(Exception e){return new ArrayList<>();}}
  static void write(List<Empire> list)throws Exception{Files.createDirectories(path().getParent());Files.writeString(path(),Stellmine.GSON.toJson(list));}
- public void onInitializeClient(){ClientPlayNetworking.registerGlobalReceiver(Stellmine.OPEN,(c,h,b,r)->{String a=b.readString(),status=b.readString();c.execute(()->{if(a.equals("empire"))c.setScreen(new Library(null,true));else if(a.equals("normal"))c.setScreen(null);else c.setScreen(new Lobby(a,status));});});}
+ public void onInitializeClient(){ClientTickEvents.END_CLIENT_TICK.register(c->{if(c.currentScreen instanceof TitleScreen)c.setScreen(new Menu());});ClientPlayNetworking.registerGlobalReceiver(Stellmine.OPEN,(c,h,b,r)->{String a=b.readString(),status=b.readString();c.execute(()->{if(a.equals("empire"))c.setScreen(new Library(null,true));else if(a.equals("normal"))c.setScreen(null);else c.setScreen(new Lobby(a,status));});});}
  static abstract class Base extends Screen {
   final Screen parent; Base(String n,Screen p){super(Text.literal(n));parent=p;}
   ButtonWidget btn(String text,int x,int y,int w,int h,Runnable fn){return addDrawableChild(ButtonWidget.builder(Text.literal(text),b->fn.run()).dimensions(x,y,w,h).build());}
@@ -32,7 +34,7 @@ public class Client implements ClientModInitializer {
  public static class Menu extends Base {
   public Menu(){super("STELLMINE",null);}
   @Override protected void init(){int w=Math.min(180,width-30), y=height/2-36;btn("Одиночная игра",18,y,w,20,()->client.setScreen(new SelectWorldScreen(this)));btn("Сетевая игра",18,y+24,w,20,()->client.setScreen(new MultiplayerScreen(this)));btn("Государства",18,y+48,w,20,()->client.setScreen(new Library(this,false)));btn("Настройки",18,y+72,w,20,()->client.setScreen(new OptionsScreen(this,client.options)));btn("Выход",18,y+96,w,20,()->client.scheduleStop());}
-  @Override public void render(DrawContext c,int mx,int my,float dt){super.render(c,mx,my,dt);c.getMatrices().push();c.getMatrices().translate(18,20,0);c.getMatrices().scale(2.4f,2.4f,1);text(c,"S T E L L M I N E",0,0,WHITE);c.getMatrices().pop();text(c,"0.1.0 • Fabric 1.20.1",18,height-15,TEAL);}
+  @Override public void render(DrawContext c,int mx,int my,float dt){super.render(c,mx,my,dt);c.getMatrices().push();c.getMatrices().translate(18,20,0);c.getMatrices().scale(2.4f,2.4f,1);text(c,"S T E L L M I N E",0,0,WHITE);c.getMatrices().pop();text(c,"0.1.1 • Fabric 1.20.1",18,height-15,TEAL);}
  }
  static class Library extends Base {
   final boolean server;List<Empire> list;int page=0;

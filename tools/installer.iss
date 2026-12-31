@@ -1,6 +1,6 @@
 [Setup]
 AppName=STELLMINE Fabric SDK
-AppVersion=0.1.0
+AppVersion=0.1.1
 DefaultDirName={userdocs}\STELLMINE-SDK
 PrivilegesRequired=lowest
 OutputDir=..\dist
